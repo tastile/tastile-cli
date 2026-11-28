@@ -489,8 +489,12 @@ async fn get_source_tile_page(
 pub struct CancelSourceTileRequest {
     pub idempotency_key: Uuid,
     pub payload: CancelSourceTilePayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
 }
@@ -516,6 +520,7 @@ impl CancelSourceTileRequest {
             idempotency_key: Uuid::new_v4(),
             payload: CancelSourceTilePayload { reason },
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
         }
     }
@@ -611,8 +616,12 @@ pub struct CreateSourceTilePayload {
 pub struct CreateSourceTileRequest {
     pub idempotency_key: Uuid,
     pub payload: CreateSourceTilePayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
 }
@@ -623,6 +632,7 @@ impl CreateSourceTileRequest {
             idempotency_key: Uuid::new_v4(),
             payload,
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
         }
     }
@@ -656,8 +666,12 @@ pub struct UpdateSourceTilePayload {
 pub struct UpdateSourceTileRequest {
     pub idempotency_key: Uuid,
     pub payload: UpdateSourceTilePayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
 }
@@ -668,6 +682,7 @@ impl UpdateSourceTileRequest {
             idempotency_key: Uuid::new_v4(),
             payload,
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
         }
     }
@@ -781,8 +796,12 @@ pub struct ReflowSourceTilePayload {
 pub struct ReflowSourceTileRequest {
     pub idempotency_key: Uuid,
     pub payload: ReflowSourceTilePayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
 }
@@ -793,6 +812,7 @@ impl ReflowSourceTileRequest {
             idempotency_key: Uuid::new_v4(),
             payload: ReflowSourceTilePayload { range },
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
         }
     }

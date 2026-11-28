@@ -130,8 +130,12 @@ pub async fn list_all_pending_prompts(
 pub struct RequestPromptRequest {
     pub idempotency_key: Uuid,
     pub payload: RequestPromptPayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
 }
@@ -155,6 +159,7 @@ impl RequestPromptRequest {
                 note: None,
             },
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
         }
     }
@@ -178,8 +183,12 @@ pub async fn request_prompt(
 pub struct ResolvePromptRequest {
     pub idempotency_key: Uuid,
     pub payload: ResolvePromptPayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,6 +213,7 @@ impl ResolvePromptRequest {
                 response_note,
             },
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
             owner_id: None,
         }
@@ -232,8 +242,12 @@ pub async fn resolve_prompt(
 pub struct StartupRecoveryRequest {
     pub idempotency_key: Uuid,
     pub payload: StartupRecoveryPayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -260,6 +274,7 @@ impl StartupRecoveryRequest {
                 response_note,
             },
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
             owner_id: None,
         }
