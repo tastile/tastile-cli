@@ -235,7 +235,8 @@ pub enum SourceTilesCommand {
         /// read from stdin. See `docs/architecture.md` for the schema.
         #[arg(long, value_name = "PATH")]
         from_json: Option<String>,
-        /// Shortcut: create with just a title and 30-day horizon.
+        /// Shortcut: create with just a title and a 30-day materialization
+        /// horizon (see --horizon-days).
         #[arg(long, value_name = "TITLE", conflicts_with = "from_json")]
         title: Option<String>,
         /// One-time occurrence at an exact instant (RFC 3339).
@@ -281,7 +282,13 @@ pub enum SourceTilesCommand {
             conflicts_with = "from_json"
         )]
         window_minutes: i64,
-        /// Horizon length in days.
+        /// Materialization horizon length in days (default 30). The CLI
+        /// sends Core an absolute half-open span `[now, now + DAYS)` as
+        /// `payload.horizon`; Core materializes every occurrence whose
+        /// placement window overlaps that span (v1/14 §16). The span is
+        /// anchored at the moment `create` runs — it is not "today plus
+        /// DAYS calendar days" — and it is never persisted, so `update`
+        /// requires it to be supplied again.
         #[arg(
             long,
             value_name = "DAYS",

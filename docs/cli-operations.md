@@ -123,6 +123,18 @@ skips explicit local calendar dates. Core's worker performs occurrence
 materialization and placement after the definition is accepted; the CLI has
 no separate client-side auto-placement switch.
 
+`--horizon-days N` (default `30`) controls how far ahead Core materializes
+occurrences. The CLI sends it as `payload.horizon`, an absolute half-open
+instant span `[now, now + N days)` anchored at the moment `create` runs —
+it is not "today plus N calendar days" and the end keeps the same
+time-of-day as the start. Core (v1/14 §16) generates an Occurrence whenever
+its placement window **overlaps** that span, so an occurrence nominally
+slightly before `now` can still be materialized when its window reaches
+into the horizon, and occurrences past `now + N days` are not generated at
+all. The horizon is never persisted; `update` requires it to be supplied
+again (see below). For `--from-json`, set `horizon_start` / `horizon_end`
+explicitly as RFC 3339 instants — the convenience flags do not apply.
+
 For full control, `--from-json` takes a draft document; see
 `docs/architecture.md` for the shape.
 
