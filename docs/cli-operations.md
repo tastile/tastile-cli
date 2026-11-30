@@ -214,7 +214,17 @@ tastile executions finish <execution-id> --kind 0 --note "done"
 
 tastile prompts list
 tastile prompts resolve <prompt-id> --resolution ack
+
+# drain a large backlog in one explicit step (never runs implicitly)
+tastile prompts resolve --all --resolution dismiss
 ```
+
+`prompts list` prints the pending count and the age of the oldest prompt
+after the table so a growing backlog is visible at a glance. `resolve
+--all` resolves every currently-pending prompt with the given
+`--resolution`; per-prompt failures are reported and the command exits
+non-zero if any remain, so a concurrent resolve elsewhere cannot silently
+truncate the drain.
 
 ### Schedule publication
 

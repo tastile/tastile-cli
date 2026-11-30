@@ -420,9 +420,17 @@ pub enum PromptsCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Resolve a prompt with an action.
+    /// Resolve a prompt with an action, or drain the whole backlog with
+    /// `--all` (requires an explicit `--resolution`).
     Resolve {
-        id: uuid::Uuid,
+        /// Prompt id to resolve. Omit when `--all` is given.
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        id: Option<uuid::Uuid>,
+        /// Resolve every pending prompt with `--resolution`. Intended as
+        /// the operator-driven cleanup for a prompt backlog; it never
+        /// runs implicitly.
+        #[arg(long)]
+        all: bool,
         /// How to resolve the prompt: `ack` (acknowledged), `dismiss`
         /// (dismissed), or `act` (action taken).
         #[arg(long, value_parser = ["ack", "acknowledged", "dismiss", "dismissed", "act", "action", "action_taken"])]

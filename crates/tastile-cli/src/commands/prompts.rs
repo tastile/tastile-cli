@@ -14,10 +14,11 @@ pub async fn run(cfg: tastile_config::Config, args: PromptsArgs) -> Result<ExitC
         PromptsCommand::List { json } => list(&ctx, json).await,
         PromptsCommand::Resolve {
             id,
+            all,
             resolution,
             note,
             json,
-        } => resolve(&ctx, id, &resolution, note, json).await,
+        } => resolve(&ctx, id, all, &resolution, note, json).await,
         PromptsCommand::Request { kind, note, json } => request(&ctx, kind, note, json).await,
         PromptsCommand::StartupRecovery {
             id,
@@ -38,18 +39,33 @@ async fn list(ctx: &AppContext, json: bool) -> Result<ExitCode> {
         crate::outln!("{}", serde_json::to_string_pretty(&prompts)?);
     } else {
         output::print_prompts_table(&prompts);
+        // The pending list is ordered oldest first; take the minimum
+        // defensively so a backlog's age is surfaced even if a server
+        // returns pages out of order (cli#38).
+        if let Some(oldest) = prompts.iter().min_by_key(|p| p.created_at) {
+            crate::outln!(
+                "{} pending prompt(s); oldest since {}",
+                prompts.len(),
+                oldest.created_at.format("%Y-%m-%d %H:%M")
+            );
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
 
 async fn resolve(
     ctx: &AppContext,
-    id: uuid::Uuid,
+    id: Option<uuid::Uuid>,
+    all: bool,
     resolution: &str,
     note: Option<String>,
     json: bool,
 ) -> Result<ExitCode> {
     let r = PromptResolution::from_str(resolution)?;
+    if all {
+        return resolve_all(ctx, r, note, json).await;
+    }
+    let id = id.expect("clap requires a prompt id unless --all is given");
     let resp = app::resolve_prompt(ctx, id, r, note).await?;
     if json {
         crate::outln!("{}", serde_json::to_string_pretty(&resp)?);
@@ -58,6 +74,34 @@ async fn resolve(
         output::print_command_response(&resp);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+async fn resolve_all(
+    ctx: &AppContext,
+    resolution: PromptResolution,
+    note: Option<String>,
+    json: bool,
+) -> Result<ExitCode> {
+    let outcome = app::resolve_all_pending_prompts(ctx, resolution, note).await?;
+    if json {
+        crate::outln!("{}", serde_json::to_string_pretty(&outcome)?);
+    } else {
+        crate::outln!("✓ Resolved {} pending prompt(s).", outcome.resolved);
+        for failure in &outcome.failed {
+            eprintln!("  failed {}: {}", failure.prompt_id, failure.error);
+        }
+        if !outcome.failed.is_empty() {
+            eprintln!(
+                "{} prompt(s) could not be resolved; re-run `tastile prompts list` and resolve them individually.",
+                outcome.failed.len()
+            );
+        }
+    }
+    Ok(if outcome.failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 async fn request(
