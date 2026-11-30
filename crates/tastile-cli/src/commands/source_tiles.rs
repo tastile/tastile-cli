@@ -87,12 +87,12 @@ pub async fn run(cfg: tastile_config::Config, args: SourceTilesArgs) -> Result<E
 async fn list(ctx: &AppContext, json: bool) -> Result<ExitCode> {
     let items = app::list_source_tiles(ctx, None).await?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&items)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&items)?);
     } else if items.is_empty() {
-        println!("(no source tiles)");
+        crate::outln!("(no source tiles)");
     } else {
         output::print_source_tiles_table(&items);
-        println!("{} source tile(s)", items.len());
+        crate::outln!("{} source tile(s)", items.len());
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -156,9 +156,9 @@ async fn create(
             let generation_offset = generation_offset(&schedule, utc_offset);
             let generation_plan =
                 simple_input::build_generation(&schedule, &exclude, generation_offset);
-            println!("schedule: {}", generation_plan.summary);
+            crate::outln!("schedule: {}", generation_plan.summary);
             if !exclude.is_empty() {
-                println!("excluded dates: {}", exclude.join(", "));
+                crate::outln!("excluded dates: {}", exclude.join(", "));
             }
             let mut draft = CreateSourceTileDraft::minimal(title);
             draft.generation = Some(generation_plan.generation);
@@ -178,7 +178,7 @@ async fn create(
     };
 
     let resp = app::create_source_tile_draft(ctx, &draft).await?;
-    println!("✓ Created source tile.");
+    crate::outln!("✓ Created source tile.");
     output::print_command_response(&resp);
     // The create response carries the new source id in `aggregate_meta`;
     // read its detail once so the credential's owner pin is established
@@ -269,7 +269,7 @@ fn parse_excluded_date(raw: &str) -> Result<()> {
 async fn get(ctx: &AppContext, id: Uuid, json: bool) -> Result<ExitCode> {
     let detail = app::show_source_tile(ctx, id).await?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&detail)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&detail)?);
     } else {
         output::print_source_tile_detail(&detail);
     }
@@ -301,23 +301,23 @@ async fn update(
     let merged = app::merge_source_tile_update(&current, &patch)?;
     let diffs = app::diff_source_tile_update(&current, &merged);
     output::print_diff(&diffs);
-    println!(
+    crate::outln!(
         "impact: {} occurrence(s) / {} placement(s) currently derived; Core recomputes them on update",
         current.occurrences.len(),
         current.placements.len()
     );
-    println!(
+    crate::outln!(
         "note: `horizon` is a materialization input Core never persists (sent, not diffed);          relation refs read back normalized to `existing` — re-author `local` refs explicitly (v1/14 §17-2)"
     );
     if dry_run {
-        println!("Dry run: no write sent.");
+        crate::outln!("Dry run: no write sent.");
         return Ok(ExitCode::SUCCESS);
     }
     let permit = permit.ok_or_else(|| anyhow!("update apply requires write preflight"))?;
     let revision = expect_revision.unwrap_or(current.source.revision);
     let resp =
         app::update_source_tile_with_permit(ctx, id, merged, Some(revision), &permit).await?;
-    println!("✓ Updated source tile.");
+    crate::outln!("✓ Updated source tile.");
     output::print_command_response(&resp);
     output::print_readback(&app::read_back(ctx, id).await?);
     Ok(ExitCode::SUCCESS)
@@ -339,13 +339,13 @@ async fn cancel(
     let impact = app::placement_impact(ctx, id, None).await?;
     output::print_impact("cancel", &impact);
     if dry_run {
-        println!("Dry run: no write sent.");
+        crate::outln!("Dry run: no write sent.");
         return Ok(ExitCode::SUCCESS);
     }
     let permit = permit.ok_or_else(|| anyhow!("cancel apply requires write preflight"))?;
     let resp =
         app::cancel_source_tile_with_permit(ctx, id, reason_code, expect_revision, &permit).await?;
-    println!("✓ Cancelled source tile.");
+    crate::outln!("✓ Cancelled source tile.");
     output::print_command_response(&resp);
     output::print_readback(&app::read_back(ctx, id).await?);
     Ok(ExitCode::SUCCESS)
@@ -356,9 +356,9 @@ async fn completion(ctx: &AppContext, id: Uuid, json: bool) -> Result<ExitCode> 
     // Completion is opaque nested JSON (tasks + time_requirements tree);
     // keep the machine-readable mode compact for piping.
     if json {
-        println!("{}", serde_json::to_string(&v)?);
+        crate::outln!("{}", serde_json::to_string(&v)?);
     } else {
-        println!("{}", serde_json::to_string_pretty(&v)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&v)?);
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -368,12 +368,12 @@ async fn placements(ctx: &AppContext, id: Uuid, json: bool) -> Result<ExitCode> 
         .await
         .context("list_source_tile_placements failed")?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&items)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&items)?);
     } else if items.is_empty() {
-        println!("(no placements)");
+        crate::outln!("(no placements)");
     } else {
         output::print_placements_table(&items);
-        println!("{} placement(s)", items.len());
+        crate::outln!("{} placement(s)", items.len());
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -399,13 +399,13 @@ async fn reflow(
     let impact = app::placement_impact(ctx, id, Some((from, to))).await?;
     if dry_run {
         if estimate {
-            println!(
+            crate::outln!(
                 "== Local impact estimate (--estimate) ==\n\
                  This is a local overlap count, NOT the server's reflow \
                  decision. Do not use it as an apply gate."
             );
             output::print_impact("reflow", &impact);
-            println!("Dry run: no write sent.");
+            crate::outln!("Dry run: no write sent.");
             return Ok(ExitCode::SUCCESS);
         }
         match app::reflow_source_tile_preview(
@@ -426,20 +426,20 @@ async fn reflow(
                 // replacements, and blocked (unplaced) records are exactly
                 // what apply would produce.  Print it first and label the
                 // local count summary as reference-only.
-                println!(
+                crate::outln!(
                     "== Server reflow preview (authoritative) ==\n\
                      The server ran the real reflow inside a rolled-back \
                      transaction. Everything below is the predicted apply \
                      result; nothing was written."
                 );
                 output::print_command_response(&resp);
-                println!(
+                crate::outln!(
                     "== Local impact estimate (reference only) ==\n\
                      Counts above the server preview are a local overlap \
                      estimate, NOT the server's decision."
                 );
                 output::print_impact("reflow", &impact);
-                println!("Dry run: no write sent.");
+                crate::outln!("Dry run: no write sent.");
                 return Ok(ExitCode::SUCCESS);
             }
             app::ReflowPreview::Unavailable { status } => {
@@ -460,7 +460,7 @@ async fn reflow(
         }
     }
     let permit = permit.ok_or_else(|| anyhow!("reflow apply requires write preflight"))?;
-    println!("Local impact estimate (reference only; the server decides on apply):");
+    crate::outln!("Local impact estimate (reference only; the server decides on apply):");
     output::print_impact("reflow", &impact);
     let resp = app::reflow_source_tile_with_permit(
         ctx,
@@ -473,7 +473,7 @@ async fn reflow(
         &permit,
     )
     .await?;
-    println!("✓ Reflow dispatched.");
+    crate::outln!("✓ Reflow dispatched.");
     output::print_command_response(&resp);
     output::print_readback(&app::read_back(ctx, id).await?);
     Ok(ExitCode::SUCCESS)

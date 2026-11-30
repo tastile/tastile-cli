@@ -60,7 +60,7 @@ async fn timeline(ctx: &AppContext, args: TimelineArgs) -> Result<ExitCode> {
     };
     let items = app::timeline(ctx, &query).await?;
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&items)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&items)?);
     } else {
         output::print_timeline(&items);
     }

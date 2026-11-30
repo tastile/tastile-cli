@@ -26,14 +26,14 @@ pub async fn run(cfg: tastile_config::Config, args: TilesArgs) -> Result<ExitCod
         tiles.truncate(1);
     }
     if tiles.is_empty() {
-        println!("(no tiles)");
+        crate::outln!("(no tiles)");
         return Ok(ExitCode::SUCCESS);
     }
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&tiles)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&tiles)?);
         return Ok(ExitCode::SUCCESS);
     }
     output::print_tiles_table(&tiles);
-    println!("{} tile(s)", tiles.len());
+    crate::outln!("{} tile(s)", tiles.len());
     Ok(ExitCode::SUCCESS)
 }

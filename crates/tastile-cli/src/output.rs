@@ -2,11 +2,28 @@
 
 use tastile_api::{PlacementTileRead, PromptView, SourceTileRead, TileListView};
 
+/// Print one line to stdout. `crate::outln!` panics on `EPIPE`, so piping into a
+/// closed reader (`tastile ... | head`) surfaced a broken-pipe panic;
+/// exiting quietly matches conventional Unix filter behaviour (cli#39).
+#[macro_export]
+macro_rules! outln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        match writeln!(std::io::stdout().lock(), $($arg)*) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+                std::process::exit(0);
+            }
+            Err(e) => panic!("failed printing to stdout: {e}"),
+        }
+    }};
+}
+
 /// Print a row-aligned table. The CLI uses this for the human-readable
 /// output of `tiles`, `today`, `prompts list`, and `source-tiles list`.
 pub fn print_table(headers: &[&str], rows: Vec<Vec<String>>) {
     if rows.is_empty() {
-        println!("(no rows)");
+        crate::outln!("(no rows)");
         return;
     }
     let widths = headers
@@ -27,15 +44,15 @@ pub fn print_table(headers: &[&str], rows: Vec<Vec<String>>) {
         .map(|w| "-".repeat(*w))
         .collect::<Vec<_>>()
         .join("  ");
-    println!("{sep}");
+    crate::outln!("{sep}");
     let header_line = headers
         .iter()
         .zip(&widths)
         .map(|(h, w)| format!("{h:<w$}"))
         .collect::<Vec<_>>()
         .join("  ");
-    println!("{header_line}");
-    println!("{sep}");
+    crate::outln!("{header_line}");
+    crate::outln!("{sep}");
     for row in rows {
         let line = row
             .iter()
@@ -43,9 +60,9 @@ pub fn print_table(headers: &[&str], rows: Vec<Vec<String>>) {
             .map(|(c, w)| format!("{c:<w$}"))
             .collect::<Vec<_>>()
             .join("  ");
-        println!("{line}");
+        crate::outln!("{line}");
     }
-    println!("{sep}");
+    crate::outln!("{sep}");
 }
 
 fn short(s: &str, max: usize) -> String {
@@ -96,7 +113,7 @@ fn unplaced_occurrence_row(
 
 fn print_unplaced_occurrences(rows: Vec<Vec<String>>) {
     if !rows.is_empty() {
-        println!("Unplaced occurrences:");
+        crate::outln!("Unplaced occurrences:");
         print_table(
             &[
                 "occurrence_id",
@@ -112,28 +129,28 @@ fn print_unplaced_occurrences(rows: Vec<Vec<String>>) {
 }
 
 pub fn print_tile(t: &TileListView) {
-    println!("{}", t.title);
-    println!("  id:          {}", t.id);
-    println!("  lifecycle:   {}", t.lifecycle);
-    println!(
+    crate::outln!("{}", t.title);
+    crate::outln!("  id:          {}", t.id);
+    crate::outln!("  lifecycle:   {}", t.lifecycle);
+    crate::outln!(
         "  worked/break: {}m / {}m",
         t.worked_minutes / 60_000,
         t.break_minutes / 60_000
     );
     if let Some(d) = t.projected_next_start_at {
-        println!("  next start:  {}", d.format("%Y-%m-%d %H:%M UTC"));
+        crate::outln!("  next start:  {}", d.format("%Y-%m-%d %H:%M UTC"));
     }
     if let Some(plan) = t.plan_id {
-        println!("  plan:        {plan}");
+        crate::outln!("  plan:        {plan}");
     }
     if !t.labels.is_empty() {
-        println!("  labels:      {}", t.labels.join(", "));
+        crate::outln!("  labels:      {}", t.labels.join(", "));
     }
     if let Some(n) = &t.next_action {
-        println!("  next action: {n}");
+        crate::outln!("  next action: {n}");
     }
     if let Some(n) = &t.resume_note {
-        println!("  resume note: {n}");
+        crate::outln!("  resume note: {n}");
     }
 }
 
@@ -188,25 +205,25 @@ pub fn print_source_tiles_table(items: &[SourceTileRead]) {
 
 pub fn print_source_tile_detail(detail: &tastile_api::SourceTileDetailRead) {
     let s = &detail.source;
-    println!("SourceTile {}", s.source_tile_id);
-    println!("  title:      {}", s.title);
-    println!("  state:      {}  (0=ACTIVE..3=CANCELLED)", s.source_state);
-    println!("  plan:       {}  (role={})", s.plan_id, s.plan_role);
-    println!("  revision:   {}", s.revision);
-    println!("  created_at: {}", s.created_at);
-    println!("  updated_at: {}", s.updated_at);
+    crate::outln!("SourceTile {}", s.source_tile_id);
+    crate::outln!("  title:      {}", s.title);
+    crate::outln!("  state:      {}  (0=ACTIVE..3=CANCELLED)", s.source_state);
+    crate::outln!("  plan:       {}  (role={})", s.plan_id, s.plan_role);
+    crate::outln!("  revision:   {}", s.revision);
+    crate::outln!("  created_at: {}", s.created_at);
+    crate::outln!("  updated_at: {}", s.updated_at);
     if let Some(c) = &s.color {
-        println!("  color:      {c}");
+        crate::outln!("  color:      {c}");
     }
     if let Some(i) = &s.icon {
-        println!("  icon:       {i}");
+        crate::outln!("  icon:       {i}");
     }
     if let Some(d) = &s.description {
-        println!("  description: {d}");
+        crate::outln!("  description: {d}");
     }
-    println!("  relations:  {} entries", detail.relations.len());
-    println!("  occurrences: {} entries", detail.occurrences.len());
-    println!("  placements:  {} entries", detail.placements.len());
+    crate::outln!("  relations:  {} entries", detail.relations.len());
+    crate::outln!("  occurrences: {} entries", detail.occurrences.len());
+    crate::outln!("  placements:  {} entries", detail.placements.len());
     let unplaced = detail
         .occurrences
         .iter()
@@ -220,34 +237,37 @@ pub fn print_source_tile_detail(detail: &tastile_api::SourceTileDetailRead) {
         .collect();
     print_unplaced_occurrences(unplaced);
     let schedule = &s.schedule;
-    println!(
+    crate::outln!(
         "  schedule:    kind={} duration={}ms priority={}",
-        schedule.generation.kind, schedule.required_duration_ms, schedule.priority
+        schedule.generation.kind,
+        schedule.required_duration_ms,
+        schedule.priority
     );
     if let Some(at) = schedule.generation.at {
-        println!("  at:          {}", at);
+        crate::outln!("  at:          {}", at);
     }
     if let Some(starts_at) = schedule.generation.starts_at {
-        println!("  starts_at:   {}", starts_at);
+        crate::outln!("  starts_at:   {}", starts_at);
     }
     if let Some(interval_ms) = schedule.generation.interval_ms {
-        println!("  interval_ms: {}", interval_ms);
+        crate::outln!("  interval_ms: {}", interval_ms);
     }
     if let Some(mask) = schedule.generation.weekday_mask {
-        println!("  weekday_mask: {mask}");
+        crate::outln!("  weekday_mask: {mask}");
     }
     if let Some(offset) = schedule.generation.offset_min {
-        println!("  offset_min:  {offset}");
+        crate::outln!("  offset_min:  {offset}");
     }
     if !schedule.generation.excluded_dates.is_empty() {
-        println!(
+        crate::outln!(
             "  excluded:    {}",
             schedule.generation.excluded_dates.join(", ")
         );
     }
-    println!(
+    crate::outln!(
         "  window:      {}..{} ms after the nominal time",
-        schedule.window.start_offset_ms, schedule.window.end_offset_ms
+        schedule.window.start_offset_ms,
+        schedule.window.end_offset_ms
     );
     print_placements_table(&detail.placements);
 }
@@ -294,19 +314,19 @@ pub fn print_prompts_table(items: &[PromptView]) {
 }
 
 pub fn print_command_response(r: &tastile_api::CommandResponse) {
-    println!("  command_id:  {}", r.command_id);
-    println!("  accepted_at: {}", r.accepted_at);
+    crate::outln!("  command_id:  {}", r.command_id);
+    crate::outln!("  accepted_at: {}", r.accepted_at);
     if let Some(rev) = r.revision {
-        println!("  revision:    {rev}");
+        crate::outln!("  revision:    {rev}");
     }
-    println!("  result:      {}", r.result);
+    crate::outln!("  result:      {}", r.result);
     if let Some(aggregate) = &r.aggregate {
         if let Some(id) = aggregate.get("id").and_then(|value| value.as_str()) {
-            println!("  aggregate:   {id}");
+            crate::outln!("  aggregate:   {id}");
         }
     }
     if !r.pending.is_empty() {
-        println!("  pending:     {} items", r.pending.len());
+        crate::outln!("  pending:     {} items", r.pending.len());
     }
     let unplaced = r
         .aggregate_meta
@@ -327,7 +347,7 @@ pub fn print_command_response(r: &tastile_api::CommandResponse) {
 /// proposed draft.
 pub fn print_diff(diffs: &[crate::app::FieldDiff]) {
     if diffs.is_empty() {
-        println!("No field changes detected by the read model.");
+        crate::outln!("No field changes detected by the read model.");
         return;
     }
     let mut rows: Vec<Vec<String>> = Vec::with_capacity(diffs.len());
@@ -343,9 +363,11 @@ pub fn print_diff(diffs: &[crate::app::FieldDiff]) {
 
 /// Print the placement scope a cancel / reflow would touch.
 pub fn print_impact(operation: &str, impact: &crate::app::PlacementImpact) {
-    println!(
+    crate::outln!(
         "{operation} impact: {} placement(s) owned, {} still open, {} in scope",
-        impact.total, impact.open, impact.in_range
+        impact.total,
+        impact.open,
+        impact.in_range
     );
     if !impact.rows.is_empty() {
         print_placements_table(&impact.rows);
@@ -354,9 +376,12 @@ pub fn print_impact(operation: &str, impact: &crate::app::PlacementImpact) {
 
 /// Print the state read back from the server after a write.
 pub fn print_readback(state: &crate::app::SourceTileState) {
-    println!(
+    crate::outln!(
         "  readback:    state={} revision={} placements={} (open {})",
-        state.source_state, state.revision, state.placements_total, state.placements_open
+        state.source_state,
+        state.revision,
+        state.placements_total,
+        state.placements_open
     );
 }
 
@@ -366,7 +391,7 @@ pub fn print_readback(state: &crate::app::SourceTileState) {
 /// count as busy time (v1/14 §4).
 pub fn print_timeline(items: &[tastile_api::TimelineItem]) {
     if items.is_empty() {
-        println!("(no placements in range)");
+        crate::outln!("(no placements in range)");
         return;
     }
     let mut rows: Vec<Vec<String>> = Vec::with_capacity(items.len());
@@ -386,7 +411,7 @@ pub fn print_timeline(items: &[tastile_api::TimelineItem]) {
     }
     print_table(&["start", "end", "role", "title", "state", "notes"], rows);
     if label_count > 0 {
-        println!(
+        crate::outln!(
             "{label_count} LABEL item(s) are non-blocking label periods; they never count as busy time."
         );
     }

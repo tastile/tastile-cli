@@ -31,11 +31,11 @@ pub async fn run(cfg: tastile_config::Config, args: PromptsArgs) -> Result<ExitC
 async fn list(ctx: &AppContext, json: bool) -> Result<ExitCode> {
     let prompts = app::list_pending_prompts(ctx).await?;
     if prompts.is_empty() {
-        println!("(no pending prompts)");
+        crate::outln!("(no pending prompts)");
         return Ok(ExitCode::SUCCESS);
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&prompts)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&prompts)?);
     } else {
         output::print_prompts_table(&prompts);
     }
@@ -52,9 +52,9 @@ async fn resolve(
     let r = PromptResolution::from_str(resolution)?;
     let resp = app::resolve_prompt(ctx, id, r, note).await?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&resp)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&resp)?);
     } else {
-        println!("✓ Resolved prompt.");
+        crate::outln!("✓ Resolved prompt.");
         output::print_command_response(&resp);
     }
     Ok(ExitCode::SUCCESS)
@@ -68,9 +68,9 @@ async fn request(
 ) -> Result<ExitCode> {
     let resp = app::request_prompt(ctx, kind, note).await?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&resp)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&resp)?);
     } else {
-        println!("✓ Prompt requested.");
+        crate::outln!("✓ Prompt requested.");
         output::print_command_response(&resp);
     }
     Ok(ExitCode::SUCCESS)
@@ -86,9 +86,9 @@ async fn startup_recovery(
     let r = PromptResolution::from_str(resolution)?;
     let resp = app::respond_startup_recovery(ctx, id, r, note).await?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&resp)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&resp)?);
     } else {
-        println!("✓ Startup-recovery acknowledged.");
+        crate::outln!("✓ Startup-recovery acknowledged.");
         output::print_command_response(&resp);
     }
     Ok(ExitCode::SUCCESS)
