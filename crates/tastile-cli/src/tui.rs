@@ -77,6 +77,16 @@ impl NewTileConfirmation {
     }
 }
 
+/// Maximum prompt rows rendered at once. The pending list is fetched in
+/// full so the status line can report the true backlog size, but rendering
+/// an unbounded backlog would stall the 30 s refresh loop on large
+/// backlogs (cli#38).
+const VISIBLE_PROMPT_LIMIT: usize = 100;
+
+fn visible_prompt_count(total: usize) -> usize {
+    total.min(VISIBLE_PROMPT_LIMIT)
+}
+
 fn selected_prompt_index(prompt_count: usize, focused: usize) -> Option<usize> {
     (focused < prompt_count).then_some(focused)
 }
@@ -168,8 +178,8 @@ async fn refresh(app: &mut App) {
     if app.focused >= sources.len() && !sources.is_empty() {
         app.focused = sources.len() - 1;
     }
-    if app.focused_prompt >= prompts.len() && !prompts.is_empty() {
-        app.focused_prompt = prompts.len() - 1;
+    if app.focused_prompt >= visible_prompt_count(prompts.len()) && !prompts.is_empty() {
+        app.focused_prompt = visible_prompt_count(prompts.len()) - 1;
     }
     app.tiles = tiles;
     app.prompts = prompts;
@@ -262,8 +272,11 @@ async fn event_loop(terminal: &mut Tui, app: &mut App) -> Result<()> {
                                 "use `tastile executions finish <execution-id> --kind N`".into();
                         }
                         KeyCode::Char('P') => {
-                            if selected_prompt_index(app.prompts.len(), app.focused_prompt)
-                                .is_some()
+                            if selected_prompt_index(
+                                visible_prompt_count(app.prompts.len()),
+                                app.focused_prompt,
+                            )
+                            .is_some()
                             {
                                 app.prompt_resolution_pending = true;
                                 app.status = "Resolve focused prompt: 1 acknowledge, 2 dismiss, 3 action taken.".into();
@@ -285,7 +298,7 @@ async fn event_loop(terminal: &mut Tui, app: &mut App) -> Result<()> {
                             }
                         }
                         KeyCode::Char(']') => {
-                            if app.focused_prompt + 1 < app.prompts.len() {
+                            if app.focused_prompt + 1 < visible_prompt_count(app.prompts.len()) {
                                 app.focused_prompt += 1;
                             }
                         }
@@ -347,7 +360,9 @@ async fn cancel_focused(app: &mut App) {
 }
 
 async fn resolve_focused_prompt(app: &mut App, resolution: PromptResolution) {
-    let Some(index) = selected_prompt_index(app.prompts.len(), app.focused_prompt) else {
+    let Some(index) =
+        selected_prompt_index(visible_prompt_count(app.prompts.len()), app.focused_prompt)
+    else {
         app.status = "no pending prompts".into();
         return;
     };
@@ -462,9 +477,10 @@ fn render(f: &mut ratatui::Frame, app: &App) {
     );
     f.render_widget(source_list, middle[1]);
 
-    let prompt_items: Vec<ListItem> = app
+    let mut prompt_items: Vec<ListItem> = app
         .prompts
         .iter()
+        .take(VISIBLE_PROMPT_LIMIT)
         .enumerate()
         .map(|(i, p)| {
             let marker = if i == app.focused_prompt {
@@ -489,8 +505,18 @@ fn render(f: &mut ratatui::Frame, app: &App) {
             ]))
         })
         .collect();
-    let prompt_list =
-        List::new(prompt_items).block(Block::default().borders(Borders::ALL).title("Prompts"));
+    let hidden = app.prompts.len().saturating_sub(VISIBLE_PROMPT_LIMIT);
+    if hidden > 0 {
+        prompt_items.push(ListItem::new(Line::from(Span::styled(
+            format!("… +{hidden} more (see `tastile prompts list`)"),
+            Style::default().fg(Color::DarkGray),
+        ))));
+    }
+    let prompt_list = List::new(prompt_items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(format!("Prompts ({})", app.prompts.len())),
+    );
     f.render_widget(prompt_list, middle[2]);
 
     let footer = Paragraph::new(vec![

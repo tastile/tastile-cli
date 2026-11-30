@@ -1374,6 +1374,62 @@ pub async fn respond_startup_recovery(
         .context("respond_startup_recovery failed")
 }
 
+/// One prompt that failed during a bulk resolve. The drain continues past
+/// individual failures so a single bad row cannot block cleanup of the
+/// rest of the backlog; the operator sees exactly which ids need a manual
+/// retry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PromptBulkFailure {
+    pub prompt_id: Uuid,
+    pub error: String,
+}
+
+/// Outcome of [`resolve_all_pending_prompts`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PromptBulkResolution {
+    pub resolved: usize,
+    pub failed: Vec<PromptBulkFailure>,
+}
+
+/// Resolve every currently-pending prompt with the same resolution.
+///
+/// This is the operator-driven drain for a prompt backlog: it never runs
+/// on its own, and the caller must pick the resolution explicitly. One
+/// write preflight covers the whole drain; each prompt is then resolved
+/// independently so a concurrent resolve elsewhere (HTTP 409) or a
+/// transient failure does not abort the remaining backlog.
+pub async fn resolve_all_pending_prompts(
+    ctx: &AppContext,
+    resolution: PromptResolution,
+    note: Option<String>,
+) -> Result<PromptBulkResolution> {
+    let prompts = list_pending_prompts(ctx).await?;
+    let permit = guard_write(ctx).await?;
+    resolve_listed_prompts(ctx, &prompts, resolution, note, &permit).await
+}
+
+pub(crate) async fn resolve_listed_prompts(
+    ctx: &AppContext,
+    prompts: &[tastile_api::PromptView],
+    resolution: PromptResolution,
+    note: Option<String>,
+    _permit: &WritePermit,
+) -> Result<PromptBulkResolution> {
+    let token = ctx.require_token()?;
+    let mut out = PromptBulkResolution::default();
+    for prompt in prompts {
+        let req = tastile_api::ResolvePromptRequest::new(resolution as i32, note.clone());
+        match tastile_api::resolve_prompt(ctx, token, prompt.id, &req).await {
+            Ok(_) => out.resolved += 1,
+            Err(e) => out.failed.push(PromptBulkFailure {
+                prompt_id: prompt.id,
+                error: format!("{e:#}"),
+            }),
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1487,6 +1543,159 @@ mod tests {
             PromptKind::StaleActiveExecution
         );
         assert!(PromptKind::from_str("???").is_err());
+    }
+
+    fn prompt_view(id: Uuid) -> tastile_api::PromptView {
+        tastile_api::PromptView {
+            id,
+            kind: 1,
+            created_at: Utc::now(),
+            expires_at: None,
+            note: None,
+            subject: None,
+        }
+    }
+
+    fn command_response_json() -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "command_id": Uuid::new_v4().to_string(),
+            "received_at": "2026-01-01T00:00:00Z",
+            "accepted_at": "2026-01-01T00:00:00Z",
+            "result": 0
+        }))
+        .unwrap()
+    }
+
+    /// Serve `resolve` POSTs for `count` prompts; the request whose path
+    /// contains `fail_marker` gets HTTP 500, the rest get a CommandResponse.
+    /// Returns the captured request lines.
+    async fn serve_resolve_requests(
+        listener: tokio::net::TcpListener,
+        count: usize,
+        fail_marker: String,
+    ) -> tokio::task::JoinHandle<Vec<String>> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+        tokio::spawn(async move {
+            let ok_body = command_response_json();
+            let fail_body = br#"{"error":"boom"}"#.to_vec();
+            let mut lines = Vec::new();
+            for _ in 0..count {
+                let (stream, _) = listener.accept().await.expect("accept resolve");
+                let (reader, mut writer) = stream.into_split();
+                let mut reader = tokio::io::BufReader::new(reader);
+                let mut line = String::new();
+                reader
+                    .read_line(&mut line)
+                    .await
+                    .expect("read request line");
+                loop {
+                    let mut header = String::new();
+                    reader
+                        .read_line(&mut header)
+                        .await
+                        .expect("read request header");
+                    if header == "\r\n" || header.is_empty() {
+                        break;
+                    }
+                }
+                let failing = line.contains(&fail_marker);
+                let (status, body) = if failing {
+                    ("500 Internal Server Error", &fail_body)
+                } else {
+                    ("200 OK", &ok_body)
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                writer
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("write response headers");
+                writer.write_all(body).await.expect("write response body");
+                lines.push(line);
+            }
+            lines
+        })
+    }
+
+    #[tokio::test]
+    async fn bulk_resolve_continues_past_per_prompt_failures() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind resolve mock");
+        let address = listener.local_addr().expect("mock address");
+        let api_url = format!("http://{address}");
+
+        let ok_a = Uuid::new_v4();
+        let fail = Uuid::new_v4();
+        let ok_b = Uuid::new_v4();
+        let prompts = vec![prompt_view(ok_a), prompt_view(fail), prompt_view(ok_b)];
+        let request_lines = serve_resolve_requests(listener, 3, fail.to_string()).await;
+
+        let api = ApiClient::new(ApiConfig::new(&api_url).unwrap()).unwrap();
+        let mut config = Config::default();
+        config.api_url.clone_from(&api_url);
+        let ctx = AppContext {
+            api,
+            config,
+            token: Some(BearerToken::new("test-token")),
+            subject: None,
+            credential_api_base_url: Some(api_url),
+            credential_expires_at: None,
+            credential_owner_id: None,
+        };
+
+        let outcome = resolve_listed_prompts(
+            &ctx,
+            &prompts,
+            PromptResolution::Dismissed,
+            Some("backlog drain".into()),
+            &WritePermit { _private: () },
+        )
+        .await
+        .expect("bulk resolve completes");
+
+        assert_eq!(outcome.resolved, 2);
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].prompt_id, fail);
+        assert!(outcome.failed[0].error.contains("500"));
+
+        let lines = request_lines.await.expect("captured requests");
+        assert_eq!(lines.len(), 3, "every prompt must be attempted");
+        for id in [ok_a, fail, ok_b] {
+            assert!(
+                lines.iter().any(|l| l.contains(&format!("/{id}/resolve"))),
+                "missing resolve for {id}: {lines:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn bulk_resolve_with_empty_backlog_sends_no_requests() {
+        let api = ApiClient::new(ApiConfig::new("http://127.0.0.1:9").unwrap()).unwrap();
+        let mut config = Config::default();
+        config.api_url = "http://127.0.0.1:9".to_string();
+        let ctx = AppContext {
+            api,
+            config,
+            token: Some(BearerToken::new("test-token")),
+            subject: None,
+            credential_api_base_url: Some("http://127.0.0.1:9".to_string()),
+            credential_expires_at: None,
+            credential_owner_id: None,
+        };
+        let outcome = resolve_listed_prompts(
+            &ctx,
+            &[],
+            PromptResolution::Acknowledged,
+            None,
+            &WritePermit { _private: () },
+        )
+        .await
+        .expect("empty drain is a no-op");
+        assert_eq!(outcome, PromptBulkResolution::default());
     }
 
     #[test]
