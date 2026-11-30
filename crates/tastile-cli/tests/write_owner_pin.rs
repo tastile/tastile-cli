@@ -61,6 +61,7 @@ fn detail_json(owner_id: Uuid) -> String {
 fn command_response_json(source_tile_id: Uuid) -> String {
     serde_json::json!({
         "command_id": Uuid::new_v4(),
+        "received_at": "2026-11-16T00:00:00Z",
         "accepted_at": "2026-11-16T00:00:00Z",
         "aggregate": null,
         "revision": 1,

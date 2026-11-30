@@ -19,8 +19,12 @@ use crate::model::CommandResponse;
 pub struct PublishScheduleDefinitionRequest {
     pub idempotency_key: Uuid,
     pub payload: Value,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -34,6 +38,7 @@ impl PublishScheduleDefinitionRequest {
             idempotency_key,
             payload,
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
             owner_id: None,
         })

@@ -27,6 +27,9 @@ pub struct ApiVersion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandResponse {
     pub command_id: Uuid,
+    /// Server receipt time (v1/14 §1-1 "Received at"); required since
+    /// OpenAPI contract v4.0.0.
+    pub received_at: DateTime<Utc>,
     pub accepted_at: DateTime<Utc>,
     /// 0 = applied, 1 = already applied, 2 = accepted.
     pub result: i32,

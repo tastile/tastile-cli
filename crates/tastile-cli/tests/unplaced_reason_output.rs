@@ -31,6 +31,7 @@ async fn create_prints_core_unplaced_reasons_and_conflicting_source() {
     let conflicting_source_id = Uuid::new_v4();
     let response = serde_json::json!({
         "command_id": Uuid::new_v4(),
+        "received_at": "2026-11-16T00:00:00Z",
         "accepted_at": "2026-11-16T00:00:00Z",
         "aggregate": null,
         "revision": 1,

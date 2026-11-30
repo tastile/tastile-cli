@@ -46,6 +46,14 @@ Local-first hardening for issue
   no web origin to mint a PKCE token and a headless runner has no
   reachable keychain. The file must not be readable by other users.
 
+### Changed
+
+- Pinned `openapi/` to contract **v4.0.0** (`d0b8d4b`): sync endpoints
+  (`GET /v1/sync*`) remain outside the CLI surface, `observed_at` is now
+  carried on every command envelope (`occurred_at` stays as the
+  deprecated wire alias), and `CommandResponse` gained the required
+  `received_at` field.
+
 ### Fixed
 
 - `source-tiles cancel` sent a free-text reason; the contract defines
