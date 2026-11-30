@@ -64,7 +64,7 @@ cargo build --release
 | `tastile source-tiles cancel <id>` | Cancel a source tile (`--dry-run` shows the affected placements). |
 | `tastile source-tiles completion <id>` | Show the completion plan tree. |
 | `tastile source-tiles placements <id>` | List every placement of a source tile (paginated). |
-| `tastile source-tiles reflow <id> --from … --to …` | Re-flow placements within a window (`--dry-run` shows the scope). |
+| `tastile source-tiles reflow <id> --from … --to …` | Re-flow placements within a window (`--dry-run` prints the server's faithful preview of the apply result; `--estimate` shows only a local count). |
 | `tastile executions start <placement-id>` | Start an execution. |
 | `tastile executions pause <execution-id>` | Pause an execution. |
 | `tastile executions resume <execution-id>` | Resume an execution. |

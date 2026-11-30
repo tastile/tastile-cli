@@ -171,9 +171,18 @@ prove isolation.
   stored revision moved on, and the CLI surfaces that conflict instead of
   overwriting the change. Reflow always sends the field to remain compatible
   with Core PR #302, which makes it mandatory.
-- **Impact preview and readback.** `cancel` / `reflow --dry-run` list the
-  placements in scope; after a successful write the CLI reads the source
-  tile and its placements back and prints the resulting state.
+- **Impact preview and readback.** `cancel --dry-run` lists the
+  placements in scope; `reflow --dry-run` calls
+  `POST /v1/source-tiles/{id}/reflow/preview`, which runs the real reflow
+  in a rolled-back transaction and returns the `CommandResponse` apply
+  would produce, so the preview classifies kept / replaced / blocked /
+  revived occurrences exactly as apply does. `reflow --dry-run
+  --estimate` keeps the older local overlap count and labels it
+  reference-only; when the preview endpoint is unavailable (404 on
+  pre-#413 Core, 403 on missing write scope) the CLI fails closed instead
+  of silently substituting the estimate. After a successful write the CLI
+  reads the source tile and its placements back and prints the resulting
+  state.
 - **Placement.** Simple create flags describe a schedule; Core's worker
   materializes occurrences and placements. The CLI does not invent a
   client-side auto-placement command or promise placements before the
