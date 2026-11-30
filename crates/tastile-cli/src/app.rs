@@ -84,14 +84,30 @@ impl AppContext {
     /// base. A credential with no expiry is treated as non-expiring because
     /// the token-exchange contract permits servers to omit `expires_at`.
     pub fn is_signed_in(&self) -> bool {
-        self.token.is_some()
-            && self
-                .credential_api_base_url
-                .as_deref()
-                .is_some_and(|stored| crate::safety::api_bases_match(&self.config.api_url, stored))
-            && self
-                .credential_expires_at
-                .is_none_or(|expires_at| expires_at > Utc::now())
+        self.sign_in_blocker().is_none()
+    }
+
+    /// Why the stored credential cannot be used, or `None` when signed in.
+    /// Mirrors the checks in [`Self::require_token`] without borrowing the
+    /// token, so diagnostics can report the precise blocker (cli#35).
+    pub fn sign_in_blocker(&self) -> Option<&'static str> {
+        if self.token.is_none() {
+            return Some("no credential stored");
+        }
+        match self.credential_api_base_url.as_deref() {
+            None => return Some("credential has no API-base binding"),
+            Some(stored) if !crate::safety::api_bases_match(&self.config.api_url, stored) => {
+                return Some("credential belongs to a different API base");
+            }
+            _ => {}
+        }
+        if self
+            .credential_expires_at
+            .is_some_and(|expires_at| expires_at <= Utc::now())
+        {
+            return Some("credential expired");
+        }
+        None
     }
 
     /// Borrow the bearer token, erroring if not signed in.
