@@ -9,37 +9,37 @@ use tastile_api::{ApiClient, ApiConfig};
 pub async fn run(cfg: tastile_config::Config) -> Result<ExitCode> {
     let ctx = AppContext::load(cfg)?;
 
-    println!("tastile doctor");
-    println!("--------------");
-    println!();
+    crate::outln!("tastile doctor");
+    crate::outln!("--------------");
+    crate::outln!();
 
-    println!("Versions:");
-    println!("  tastile-cli:    {}", env!("CARGO_PKG_VERSION"));
-    println!(
+    crate::outln!("Versions:");
+    crate::outln!("  tastile-cli:    {}", env!("CARGO_PKG_VERSION"));
+    crate::outln!(
         "  pinned openapi: {} ({})",
         tastile_api::API_VERSION,
         tastile_api::API_TITLE
     );
-    println!("  rustc:          {}", rustc_version_runtime());
-    println!();
+    crate::outln!("  rustc:          {}", rustc_version_runtime());
+    crate::outln!();
 
-    println!("Configuration:");
-    println!("  api_url:   {}", ctx.config.api_url);
-    println!("  web_url:   {}", ctx.config.web_url);
-    println!("  timeout:   {} ms", ctx.config.api_timeout_ms);
-    println!("  config:    {:?}", tastile_config::default_config_path());
-    println!();
+    crate::outln!("Configuration:");
+    crate::outln!("  api_url:   {}", ctx.config.api_url);
+    crate::outln!("  web_url:   {}", ctx.config.web_url);
+    crate::outln!("  timeout:   {} ms", ctx.config.api_timeout_ms);
+    crate::outln!("  config:    {:?}", tastile_config::default_config_path());
+    crate::outln!();
 
-    println!("Credential store:");
+    crate::outln!("Credential store:");
     let store = crate::app::credential_store(&ctx.config)?;
     match store.load(tastile_auth::DEFAULT_SERVICE, tastile_auth::DEFAULT_USER) {
-        Ok(Some(_)) => println!("  credential: present (token not displayed)"),
-        Ok(None) => println!("  credential: not set"),
-        Err(e) => println!("  credential: error: {e}"),
+        Ok(Some(_)) => crate::outln!("  credential: present (token not displayed)"),
+        Ok(None) => crate::outln!("  credential: not set"),
+        Err(e) => crate::outln!("  credential: error: {e}"),
     }
-    println!();
+    crate::outln!();
 
-    println!("API reachability:");
+    crate::outln!("API reachability:");
     // Probe /v1/tiles with a deliberately-invalid token to confirm the
     // endpoint is reachable. A 401/403 means "up and authenticating".
     let api = ApiClient::new(ApiConfig::new(&ctx.config.api_url)?)?;
@@ -50,15 +50,15 @@ pub async fn run(cfg: tastile_config::Config) -> Result<ExitCode> {
     )
     .await;
     match probe {
-        Ok(_) => println!("  GET /v1/tiles: 200 (unexpected with a probe token)"),
+        Ok(_) => crate::outln!("  GET /v1/tiles: 200 (unexpected with a probe token)"),
         Err(tastile_api::ApiError::Http { status, message }) => {
-            println!("  GET /v1/tiles: {status} {message}");
+            crate::outln!("  GET /v1/tiles: {status} {message}");
         }
-        Err(e) => println!("  GET /v1/tiles: error: {e}"),
+        Err(e) => crate::outln!("  GET /v1/tiles: error: {e}"),
     }
 
-    println!();
-    println!("Done.");
+    crate::outln!();
+    crate::outln!("Done.");
     Ok(ExitCode::SUCCESS)
 }
 

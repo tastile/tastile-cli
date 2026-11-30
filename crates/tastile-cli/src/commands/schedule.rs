@@ -54,7 +54,7 @@ async fn publish(
     }
     if !apply {
         // Preview without auth, credential store, network, or database.
-        println!("{}", serde_json::to_string_pretty(&request)?);
+        crate::outln!("{}", serde_json::to_string_pretty(&request)?);
         eprintln!(
             "Preview only: no API request sent. \
              To publish, use --apply with TASTILE_API_URL pointing to a loopback Core."
