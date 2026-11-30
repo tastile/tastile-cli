@@ -192,9 +192,16 @@ tastile source-tiles cancel <id> --dry-run
 # cancel (reason code 0 = user-requested; the wire value is numeric)
 tastile source-tiles cancel <id> --reason-code 0
 
-# show the placements inside the reflow window, without writing
+# run the real reflow on the server inside a rolled-back transaction and
+# print the apply outcome it predicts (kept / replaced / blocked /
+# revived), without writing
 tastile source-tiles reflow <id> \
   --from 2026-11-20T00:00:00Z --to 2026-11-27T00:00:00Z --dry-run
+
+# local overlap estimate only — NOT the server's decision; use only when
+# the preview endpoint is unavailable
+tastile source-tiles reflow <id> \
+  --from 2026-11-20T00:00:00Z --to 2026-11-27T00:00:00Z --dry-run --estimate
 
 tastile source-tiles reflow <id> \
   --from 2026-11-20T00:00:00Z --to 2026-11-27T00:00:00Z
