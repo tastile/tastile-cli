@@ -167,12 +167,13 @@ async fn create(
             draft.required_duration_ms = duration
                 .checked_mul(simple_input::MINUTE_MS)
                 .ok_or_else(|| anyhow!("--duration is too large"))?;
-            let horizon = Duration::try_days(horizon_days)
-                .ok_or_else(|| anyhow!("--horizon-days is too large"))?;
-            draft.horizon_end = draft
-                .horizon_start
-                .checked_add_signed(horizon)
-                .ok_or_else(|| anyhow!("--horizon-days exceeds the representable date range"))?;
+            draft.horizon_end = horizon_end(draft.horizon_start, horizon_days)?;
+            crate::outln!(
+                "horizon: {} .. {} ({horizon_days} day(s) from create time; \
+                 Core materializes occurrences whose placement window overlaps it)",
+                draft.horizon_start.to_rfc3339(),
+                draft.horizon_end.to_rfc3339()
+            );
             draft
         }
     };
@@ -198,6 +199,16 @@ async fn create(
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `--horizon-days` maps to the absolute `[start, end)` materialization
+/// span Core expects (v1/14 §16): `end = start + DAYS days`, anchored at
+/// the draft's `horizon_start` (the create time for convenience input).
+fn horizon_end(start: DateTime<Utc>, days: i64) -> Result<DateTime<Utc>> {
+    let horizon = Duration::try_days(days).ok_or_else(|| anyhow!("--horizon-days is too large"))?;
+    start
+        .checked_add_signed(horizon)
+        .ok_or_else(|| anyhow!("--horizon-days exceeds the representable date range"))
 }
 
 /// Turn the convenience flags into a recurrence the contract can express.
@@ -584,5 +595,23 @@ mod tests {
     fn excluded_dates_are_validated() {
         assert!(parse_excluded_date("2026-12-25").is_ok());
         assert!(parse_excluded_date("25/12/2026").is_err());
+    }
+
+    #[test]
+    fn horizon_end_is_start_plus_exact_days() {
+        let start = DateTime::parse_from_rfc3339("2026-11-20T09:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let end = horizon_end(start, 30).unwrap();
+        // The span is anchored at the start instant, not at midnight:
+        // 30 days means 30 * 24h, matching Core's absolute instant span.
+        assert_eq!(end - start, Duration::days(30));
+        assert_eq!(end.to_rfc3339(), "2026-12-20T09:30:00+00:00");
+    }
+
+    #[test]
+    fn horizon_end_rejects_unrepresentable_spans() {
+        let start = DateTime::UNIX_EPOCH;
+        assert!(horizon_end(start, i64::MAX).is_err());
     }
 }
