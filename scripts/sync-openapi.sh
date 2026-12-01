@@ -50,6 +50,13 @@ if [[ "$PRE_SHA" == "$POST_SHA" ]]; then
   exit 0
 fi
 
+# Stage the new submodule pointer before verifying. check-openapi-drift.sh
+# rejects a worktree that does not match the recorded pin, which is the
+# correct guard for an *unintended* edit — but this script moves the
+# worktree on purpose, so the pin has to be recorded first or the drift
+# check can never pass on its own flow.
+git add openapi
+
 echo
 echo "Running drift check..."
 "$(dirname "${BASH_SOURCE[0]}")/check-openapi-drift.sh"
