@@ -5,19 +5,19 @@
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/agent-delivery-estimation/SKILL.md",
-      "computedHash": "af0f7f2cbdfb4f320dffe2bf7283a0e03e63f0406a0d616f018dd6cc868817d2"
+      "computedHash": "4c8a999a7bee9556f66082c36b79451b19c23966b79b041ce0aefac290b52021"
     },
     "agent-recovery": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/agent-recovery/SKILL.md",
-      "computedHash": "745dcf6a951a44af151ebd2940b8a9695e7731e6b16617c2cee69aad6b22caa4"
+      "computedHash": "2b274482cb58d5bca150d5074826d3f254664bcb7562096893e2cb5dec8d38c4"
     },
     "code-naming": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/code-naming/SKILL.md",
-      "computedHash": "c3710b56a5bb4c916457aeeef092ad6a648c7c395377889e97ccd8e545911615"
+      "computedHash": "6fb5ddde396c93953c82a44accdcec17e395f3cbdcc0fe62034261836f10f9d5"
     },
     "code-review": {
       "source": "mattpocock/skills",
@@ -29,13 +29,13 @@
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/correctness-assurance/SKILL.md",
-      "computedHash": "7cf4969d12213263adc93ab3d76c6fba42e6c7c06046056d83ba0df9dafe11fa"
+      "computedHash": "ad7a8e3f7bd4abb415171fb2fa7fbf75016850ece76a24fb70e4ad4f6b150ff3"
     },
     "design-refinement": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/design-refinement/SKILL.md",
-      "computedHash": "cbcd546dd3665ebe70ec5f02cbb2f807cf06f8e1089406dedea530f07ac86914"
+      "computedHash": "80511596e5b0769b6df730604365926c6b402ab9b475e459592d41f27cc4bfe1"
     },
     "diagnosing-bugs": {
       "source": "mattpocock/skills",
@@ -47,55 +47,55 @@
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/engineering-decisions/SKILL.md",
-      "computedHash": "52e8de0a64cba76cc4dcb23f54faf999fcea2eb478f66caceda21b7b9f884dee"
+      "computedHash": "fe196ef58bba86a73ec041946ecdf2959e5831f4e335476e09bb245d0a6e24f5"
     },
     "github-delivery": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/github-delivery/SKILL.md",
-      "computedHash": "f990d8e87fcf504195aa1088cc1db967df7037cabaa704814da06a3e33940489"
+      "computedHash": "d1bc3a5ae6b76446714f9737b815e81e81e2a388ab051047cf77deb47db22fc2"
     },
     "herdr-runtime": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/herdr-runtime/SKILL.md",
-      "computedHash": "1ad36f11ef31494237f9a7f474c7db35964d4060fbdfefea14eb27a927f7e696"
+      "computedHash": "6a4e090e23e77ef2123d3335d66dd17d146a8a4782ce212147fdc200d9e1868e"
     },
     "interaction-discipline": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/interaction-discipline/SKILL.md",
-      "computedHash": "437b1e19f03634ca6937b39283a74d4814a4ee70d911508fb7cbe6fe8f32e9d3"
+      "computedHash": "fec17787736fcc74042f5d566fdb9c09750dbb8f24b77a378ac374c69039867b"
     },
     "onboarding": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/onboarding/SKILL.md",
-      "computedHash": "9652c2c2783c65009816097494cc56c39ac7692531696887e891ed265a474cb3"
+      "computedHash": "a6a01fd8de893c8f3ee264f3ea84fce5ff79cc25c81c51a3f39b189b40da821c"
     },
     "parallel-orchestration": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/parallel-orchestration/SKILL.md",
-      "computedHash": "e2f1368412e5df5b13af75074362682a9daec6b46758cd6c3b51d0e94b04aff0"
+      "computedHash": "a835a7bc6c7963a11f31f71428ccb855d03bc076bcb1949f4daf1d0a764e3bca"
     },
     "policy-evaluation": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/policy-evaluation/SKILL.md",
-      "computedHash": "b2a910146e16af3f5a5c6269a7a66ba065af30b7ac4c2a8f7b0f6763ec24ef20"
+      "computedHash": "a0a2e139b3066a67a60402db8695034ec22e108098740394976548333ec73246"
     },
     "quality-gate": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/quality-gate/SKILL.md",
-      "computedHash": "74c40309e6528c433eb327344858f88d3fc9d4ad1d99a5574c571836705ec15e"
+      "computedHash": "9bb84efc82cb5c6be6f41212f6da38a8a57e63592c4caa41587b8b4464f81589"
     },
     "sandbox-runtime": {
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/sandbox-runtime/SKILL.md",
-      "computedHash": "d190de7d43407e1b297f76f077285ead1c2f695581fdb71ab36d25f5f217cb21"
+      "computedHash": "d46f7279f92fb6e608240ad6541d1cc877177b1c02a3e138321135e7a84d38e3"
     },
     "security-maintenance": {
       "source": "rebuildup/project-init",
@@ -107,7 +107,7 @@
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/skill-selection/SKILL.md",
-      "computedHash": "73a9d08b47c182c469f7115f08e7a6590e57e3401fa60ef26205eb8e66d223d4"
+      "computedHash": "7c42de2a174b9a25a8cfcff6ec688c7925326dd39858d82f3d2bbe2388a03993"
     },
     "tdd": {
       "source": "cursor/plugins",
@@ -119,7 +119,7 @@
       "source": "rebuildup/project-init",
       "sourceType": "github",
       "skillPath": "skills/worktree-workflow/SKILL.md",
-      "computedHash": "89169bdd92ad649a3abd722bd5fcf589d2b237ca48b522c2c03af68707df6d7c"
+      "computedHash": "d253a091990d822395addf3081bcc6aee7b281113bba540081bc27eb3334c191"
     },
     "writing-discipline": {
       "source": "rebuildup/writing-skills",
