@@ -136,6 +136,15 @@ pub struct SourceScheduleDefinition {
     pub window: SourceWindow,
     pub split_policy: SourceSplitPolicy,
     pub priority: i32,
+    /// Generation-time active condition (v1/02 §Source scope window,
+    /// v1/14 §18-1). Reads return the persisted ConditionId UUID string;
+    /// writes also accept an inline Condition AST, so this stays opaque.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_condition: Option<serde_json::Value>,
+    /// Occurrence scope window: WindowRef of a persisted LABEL_SPAN /
+    /// PARENT_SPAN window (UUID string or null).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_window: Option<serde_json::Value>,
 }
 
 /// Spec: `components.schemas.SourceTileRead`.
@@ -584,6 +593,13 @@ pub struct CreateSourceScheduleDefinition {
     pub window: serde_json::Value,
     pub priority: i32,
     pub required_duration_ms: i64,
+    /// Optional generation-time active condition: persisted ConditionId
+    /// UUID string or inline Condition AST (v1/14 §18-1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_condition: Option<serde_json::Value>,
+    /// Optional occurrence scope window WindowRef (UUID string).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_window: Option<serde_json::Value>,
 }
 
 /// Spec: `components.schemas.SpanSchema`.
@@ -943,6 +959,8 @@ mod tests {
                 window: serde_json::json!({"start_offset_ms": 0, "end_offset_ms": 1}),
                 priority: 0,
                 required_duration_ms: 1,
+                active_condition: None,
+                scope_window: None,
             },
             horizon: Span {
                 start: "2026-01-01T00:00:00Z".parse().unwrap(),
