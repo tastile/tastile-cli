@@ -1083,7 +1083,17 @@ async fn apply(
             let mut phase_b: Vec<(Uuid /*remote id*/, &SourceExport)> = Vec::new();
             for source in &artifact.sources {
                 if let Some((new_id, _, _)) = created.get(&source.source_tile_id) {
-                    phase_b.push((*new_id, source));
+                    // Phase B exists only to remap `target_plan_id`; a
+                    // created source whose flows carry none skips the
+                    // extra revision bump.
+                    let definition = source.write.definition.as_ref().unwrap();
+                    let mut targets = BTreeSet::new();
+                    for flow in &definition.flows {
+                        find_target_plan_ids(flow, &mut targets);
+                    }
+                    if !targets.is_empty() {
+                        phase_b.push((*new_id, source));
+                    }
                     continue;
                 }
                 // Update-kind sources only need phase B when a flow target
