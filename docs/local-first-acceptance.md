@@ -61,21 +61,24 @@ therefore refuses or works around instead of inventing wire fields:
   no `whoami` operation, so that identity check remains a gap.
 - **Some list projections cannot be paged.** The pinned `GET /v1/tiles` and
   source-tile list/detail/placement operations use cursors, which the CLI
-  follows to completion. Pending-prompt list has no pagination semantics; Core
-  currently returns all unresolved rows, but completeness would be unprovable
-  if that endpoint adds a result cap without a contract change.
-- **No diff or patch endpoint.** `PUT /v1/source-tiles/{id}` is a full
-  replacement. The CLI's `--dry-run` compares fields exposed by the read
-  model and explicitly warns that the model omits plan details, flows,
-  horizon, request-shaped relations and `source_client_local_id`. Update
-  refuses drafts that omit those replacement fields; callers must provide
-  the full values. The
-  server has no non-destructive patch or preview operation, so dry-run
-  cannot compare hidden fields.
-- **No monthly recurrence.** `SourceGenerationSchema.kind` documents
-  `0 = one-time` and `1 = recurring` only. `source-tiles create --monthly`
-  fails with an explicit error; the CLI never approximates a monthly rule
-  as a daily one. Daily and weekly wall times use fixed UTC offsets; the
+  follows to completion. Pending prompts are walked to completion via the
+  §15 `limit`/`cursor`/`next_cursor` contract (implemented in Core ahead of
+  the pinned spec); the untagged decoder still accepts the pre-cursor
+  bare-array response, and a repeat-cursor guard stops a misbehaving page.
+- **No server-side diff or patch endpoint.** `PUT /v1/source-tiles/{id}` is a
+  full replacement, but the CLI's `update --from-json` accepts a partial
+  JSON patch: the client reads the current definition, merges omitted
+  fields as preserved, explicit `null` clears nullable fields, `[]`
+  clears collections, and `--dry-run` prints a field-level diff before any
+  write. The read model still omits plan details, flows, horizon,
+  request-shaped relations and `source_client_local_id`; `horizon` must be
+  supplied because Core never persists it, and relation refs read back
+  normalized to `existing`.
+- **Monthly recurrence is supported.** `source-tiles create --monthly
+  HH:MM` emits `SourceGenerationSchema.kind=3` with `monthly_rule`:
+  `--monthly-day N` (1..=31, months without the day are skipped) or
+  `--monthly-week N|last --monthly-dow <weekday>` (nth/last weekday of the
+  month). Daily, weekly and monthly wall times use fixed UTC offsets; the
   CLI does not apply daylight-saving transitions or named-zone holiday
   calendars. Core's worker materializes placements, so create acceptance
   does not prove a placement exists until it is read back.
@@ -116,7 +119,7 @@ The stack is created by `scripts/e2e-local-stack.sh`; the CLI run is
 | --- | --- |
 | Write to the operational port 31400 | refused locally, before any request |
 | Loopback write without `TASTILE_ISOLATED_TEST_STACK=confirmed` | refused locally, before any request |
-| `--monthly` | refused explicitly, not approximated as daily |
+| `--monthly 09:00 --monthly-day 15` | accepted; emits `kind=3` + `monthly_rule.kind=0` |
 | `source-tiles list` | reads every row (paginated); the mock integration test crosses the 500-row page boundary with 503 rows |
 | `source-tiles create --daily 09:00 --utc-offset 540` | accepted; readback preserves `kind=1`, `interval_ms=86400000`, `offset_min=540` |
 | `source-tiles create --daily 10:00` | stores explicit `offset_min=0` (UTC), so Core cannot substitute the owner-profile timezone |
@@ -231,7 +234,7 @@ write retries, reuse the same `--idempotency-key`.
 | Multi-stage washing | No accidental overlap / lost phases | dependency vs explicit time chain |
 | Reschedule/PUT | Changes affect intended occurrence only | before/after diff |
 | Cancel | No unrelated source disappears | isolation regression + rollback |
-| Monthly | New capability; no monthly→daily approximation | by_day/by_weekday / leap years |
+| Monthly | CLI emits kind=3; no monthly→daily approximation | by_day/by_weekday / month-end skip / leap years |
 | Delays and nap room | Explicit rule support or honest unsupported | counterexample + comparison |
 | Offline/VM replacement | No duplicate notification or missing data | stop/start + notification isolation |
 

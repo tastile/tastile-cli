@@ -110,10 +110,26 @@ tastile source-tiles create --title "Team sync" \
   --utc-offset 540 --duration 60
 ```
 
-`--monthly` is refused with an explicit error: the pinned contract
-describes `SourceGenerationSchema.kind` as `0 = one-time` and
-`1 = recurring`, and the CLI never approximates a monthly rule as a daily
-one.
+Monthly recurrence emits `SourceGenerationSchema.kind=3` with a
+`monthly_rule`. Pick exactly one rule shape:
+
+```sh
+# day-of-month (months without the day are skipped, no clamping)
+tastile source-tiles create --title "Rent" \
+  --monthly 09:00 --monthly-day 15 --utc-offset 540 --duration 30
+
+# nth or last weekday of the month
+tastile source-tiles create --title "Board prep" \
+  --monthly 18:30 --monthly-week 2 --monthly-dow tue --duration 60
+tastile source-tiles create --title "Payslip" \
+  --monthly 09:00 --monthly-week last --monthly-dow fri --duration 30
+```
+
+`--monthly-week` accepts `1`..`5` or `last` (`5` and `last` both send wire
+`week_of_month=5`, the last matching weekday);
+`--monthly-dow` accepts the same weekday names as `--days`. Omitting the
+rule, mixing `--monthly-day` with the week/weekday pair, or an out-of-range
+value fails closed before any request is sent.
 
 Daily and weekly wall times use a fixed UTC offset in minutes; omission of
 `--utc-offset` means UTC (`0`). The CLI does not apply daylight-saving
@@ -294,5 +310,5 @@ PostgreSQL, and every command re-reads it from the server.
 | `the stored credential belongs to a different API base …` | Re-login for the configured API; the CLI will not reuse the token at a different base. |
 | `the stored API credential has expired …` | Re-login before writing. |
 | `http 409: stale revision: have=13, expected=12` | Revision conflict. Re-read the source tile and retry. |
-| `monthly recurrence is not described by the pinned Tastile OpenAPI …` | Unsupported semantics; the CLI refuses instead of approximating. |
+| `--monthly needs exactly one rule: --monthly-day N …` | Missing or conflicting monthly rule flags; pass exactly one rule shape. |
 | `schedule publish failed; retry with the same --idempotency-key` | Uncertain write outcome. Retry with the same key. |
