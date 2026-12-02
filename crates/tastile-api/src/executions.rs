@@ -34,8 +34,12 @@ pub struct StartExecutionPayload {
 pub struct StartExecutionRequest {
     pub idempotency_key: Uuid,
     pub payload: StartExecutionPayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48,6 +52,7 @@ impl StartExecutionRequest {
             idempotency_key: Uuid::new_v4(),
             payload: StartExecutionPayload { placement_id },
             occurred_at: None,
+            observed_at: None,
             owner_id: None,
             expected_revision: None,
         }
@@ -72,11 +77,21 @@ pub async fn start_execution(
 /// Spec: `components.schemas.ExecutionLifecycleRequest`. PAUSE / RESUME take
 /// no payload of their own — the execution id is in the path, and `payload`
 /// is `null`.
+///
+/// The `payload` field is always sent (as `null`), because the server
+/// deserializes the envelope with a required `payload` member: omitting it
+/// is rejected with `422`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExecutionLifecycleRequest {
     pub idempotency_key: Uuid,
+    /// Always `null` (`CommandRequest<()>`).
+    pub payload: Option<serde_json::Value>,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
 }
@@ -85,7 +100,9 @@ impl ExecutionLifecycleRequest {
     pub fn new() -> Self {
         Self {
             idempotency_key: Uuid::new_v4(),
+            payload: None,
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
         }
     }
@@ -138,8 +155,12 @@ pub struct FinishExecutionPayload {
 pub struct FinishExecutionRequest {
     pub idempotency_key: Uuid,
     pub payload: FinishExecutionPayload,
+    /// Deprecated wire alias for `observed_at` (v1/14 §1-1, core#560); the
+    /// server ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<i64>,
 }
@@ -150,6 +171,7 @@ impl FinishExecutionRequest {
             idempotency_key: Uuid::new_v4(),
             payload: FinishExecutionPayload { kind, note },
             occurred_at: None,
+            observed_at: None,
             expected_revision: None,
         }
     }
@@ -180,11 +202,11 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_request_has_no_payload_field() {
+    fn lifecycle_request_sends_the_contract_required_null_payload() {
         let req = ExecutionLifecycleRequest::new();
         let json = serde_json::to_value(&req).expect("serializes");
         assert!(json["idempotency_key"].is_string());
-        assert!(json.get("payload").is_none());
+        assert!(json["payload"].is_null());
     }
 
     #[test]

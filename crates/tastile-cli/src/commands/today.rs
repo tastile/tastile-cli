@@ -12,12 +12,12 @@ pub async fn run(cfg: tastile_config::Config, args: TodayArgs) -> Result<ExitCod
     let ctx = AppContext::load(cfg)?;
     match app::next_actionable(&ctx).await? {
         None => {
-            println!("No tiles scheduled for today.");
+            crate::outln!("No upcoming tiles.");
             Ok(ExitCode::SUCCESS)
         }
         Some(t) => {
             if args.json {
-                println!("{}", serde_json::to_string_pretty(&t)?);
+                crate::outln!("{}", serde_json::to_string_pretty(&t)?);
             } else {
                 output::print_tile(&t);
             }

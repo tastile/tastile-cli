@@ -56,9 +56,9 @@ async fn finish(
 
 fn print_or_json(prefix: &str, resp: &tastile_api::CommandResponse, json: bool) -> Result<()> {
     if json {
-        println!("{}", serde_json::to_string_pretty(resp)?);
+        crate::outln!("{}", serde_json::to_string_pretty(resp)?);
     } else {
-        println!("{prefix}");
+        crate::outln!("{prefix}");
         output::print_command_response(resp);
     }
     Ok(())
