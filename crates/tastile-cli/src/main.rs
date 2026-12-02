@@ -74,6 +74,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::Timeline(args)) => commands::timeline::run(cfg, args).await,
         Some(Command::Schedule(args)) => commands::schedule::run(cfg, args).await,
         Some(Command::SourceTiles(args)) => commands::source_tiles::run(cfg, args).await,
+        Some(Command::Import(args)) => commands::import::run(cfg, args).await,
         Some(Command::Executions(args)) => commands::executions::run(cfg, args).await,
         Some(Command::Prompts(args)) => commands::prompts::run(cfg, args).await,
         Some(Command::Completions(args)) => commands::completions::run(args.shell),

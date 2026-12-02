@@ -52,6 +52,9 @@ pub enum Command {
     /// Inspect, create, update, or cancel source tiles.
     SourceTiles(SourceTilesArgs),
 
+    /// Import an owner definition artifact exported by `export_owner_defs`.
+    Import(ImportArgs),
+
     /// Start, pause, resume, or finish an execution.
     Executions(ExecutionsArgs),
 
@@ -466,6 +469,25 @@ pub enum PromptsCommand {
         resolution: String,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct ImportArgs {
+    #[command(subcommand)]
+    pub sub: ImportCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ImportCommand {
+    /// Validate an export artifact and diff its sources against the remote
+    /// owner. Read-only; performs no writes.
+    Preview {
+        /// Path to the artifact JSON (`-` reads stdin).
+        artifact: String,
+        /// Emit the plan as JSON.
         #[arg(long)]
         json: bool,
     },
