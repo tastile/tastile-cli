@@ -57,6 +57,32 @@ impl Weekday {
     pub fn bit(self) -> i32 {
         self as i32
     }
+
+    /// The ISO weekday number (1 = Monday .. 7 = Sunday) used by
+    /// `monthly_rule.weekday`.
+    pub fn iso_weekday(self) -> u8 {
+        match self {
+            Self::Mon => 1,
+            Self::Tue => 2,
+            Self::Wed => 3,
+            Self::Thu => 4,
+            Self::Fri => 5,
+            Self::Sat => 6,
+            Self::Sun => 7,
+        }
+    }
+}
+
+/// The monthly recurrence selector (`monthly_rule` in the contract):
+/// either a fixed day of month or the nth/last weekday of the month.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonthlyRuleSpec {
+    /// `kind = 0`: day of month, 1..=31. Months without the day are
+    /// skipped (no clamping).
+    ByDay(u8),
+    /// `kind = 1`: `week` is 1..=4 for the nth matching weekday or 5 for
+    /// the last one; `weekday` is the ISO weekday to match.
+    ByWeekday { week: u8, weekday: Weekday },
 }
 
 /// The recurrence shapes the CLI can express exactly.
@@ -71,6 +97,12 @@ pub enum ScheduleInput {
     Weekly {
         anchor: DateTime<Utc>,
         weekdays: Vec<Weekday>,
+    },
+    /// A monthly recurrence (`kind = 3` with `monthly_rule`) at a fixed
+    /// local wall time anchored by `anchor`.
+    Monthly {
+        anchor: DateTime<Utc>,
+        rule: MonthlyRuleSpec,
     },
 }
 
@@ -144,6 +176,18 @@ pub fn build_generation(
             generation["interval_ms"] = json!(DAY_MS);
             generation["weekday_mask"] = json!(mask);
         }
+        ScheduleInput::Monthly { anchor, rule } => {
+            generation["kind"] = json!(3);
+            generation["starts_at"] = json!(anchor.to_rfc3339());
+            generation["monthly_rule"] = match rule {
+                MonthlyRuleSpec::ByDay(day) => {
+                    json!({"kind": 0, "day_of_month": day})
+                }
+                MonthlyRuleSpec::ByWeekday { week, weekday } => {
+                    json!({"kind": 1, "week_of_month": week, "weekday": weekday.iso_weekday()})
+                }
+            };
+        }
     }
     if let Some(offset) = offset_min {
         generation["offset_min"] = json!(offset);
@@ -163,6 +207,19 @@ pub fn build_generation(
                 names.join(","),
                 anchor.to_rfc3339()
             )
+        }
+        ScheduleInput::Monthly { anchor, rule } => {
+            let rule_text = match rule {
+                MonthlyRuleSpec::ByDay(day) => format!("day {day} of each month"),
+                MonthlyRuleSpec::ByWeekday { week, weekday } => {
+                    let week_text = match *week {
+                        5 => "last".to_string(),
+                        n => format!("{}{}", n, ordinal_suffix(n)),
+                    };
+                    format!("{} {} of each month", week_text, day_name(*weekday))
+                }
+            };
+            format!("monthly on {} at {}", rule_text, anchor.to_rfc3339())
         }
     };
     GenerationPlan {
@@ -202,6 +259,15 @@ fn day_name(day: Weekday) -> &'static str {
         Weekday::Fri => "fri",
         Weekday::Sat => "sat",
         Weekday::Sun => "sun",
+    }
+}
+
+fn ordinal_suffix(n: u8) -> &'static str {
+    match n {
+        1 => "st",
+        2 => "nd",
+        3 => "rd",
+        _ => "th",
     }
 }
 

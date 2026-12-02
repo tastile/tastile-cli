@@ -222,6 +222,7 @@ pub struct SourceTilesArgs {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub enum SourceTilesCommand {
     /// List source tiles for the current owner.
     List {
@@ -304,10 +305,31 @@ pub enum SourceTilesCommand {
             conflicts_with = "from_json"
         )]
         priority: i32,
-        /// Request a monthly recurrence (not expressible in the pinned
-        /// contract; the command refuses instead of approximating it).
-        #[arg(long, conflicts_with_all = ["from_json", "once", "daily", "weekly"])]
-        monthly: bool,
+        /// Monthly recurrence at a local wall time (HH:MM). Select the
+        /// rule with exactly one of --monthly-day or the pair
+        /// --monthly-week + --monthly-dow.
+        #[arg(long, value_name = "HH:MM", conflicts_with_all = ["from_json", "once", "daily", "weekly"])]
+        monthly: Option<String>,
+        /// Monthly rule: day of month 1..=31 (months without the day are
+        /// skipped). Mutually exclusive with --monthly-week/--monthly-dow.
+        #[arg(long, value_name = "N", requires = "monthly", conflicts_with_all = ["monthly_week", "monthly_dow"])]
+        monthly_day: Option<u8>,
+        /// Monthly rule: nth weekday of the month, 1..=4 or `last`.
+        #[arg(
+            long,
+            value_name = "N|last",
+            requires = "monthly",
+            conflicts_with = "monthly_day"
+        )]
+        monthly_week: Option<String>,
+        /// Monthly rule: weekday for --monthly-week (mon|tue|wed|thu|fri|sat|sun).
+        #[arg(
+            long,
+            value_name = "DAY",
+            requires = "monthly",
+            conflicts_with = "monthly_day"
+        )]
+        monthly_dow: Option<String>,
     },
     /// Show a single source tile by id.
     Get {

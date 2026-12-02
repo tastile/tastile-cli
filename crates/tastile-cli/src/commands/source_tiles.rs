@@ -38,6 +38,9 @@ pub async fn run(cfg: tastile_config::Config, args: SourceTilesArgs) -> Result<E
             horizon_days,
             priority,
             monthly,
+            monthly_day,
+            monthly_week,
+            monthly_dow,
         } => {
             create(
                 &ctx,
@@ -55,6 +58,9 @@ pub async fn run(cfg: tastile_config::Config, args: SourceTilesArgs) -> Result<E
                 horizon_days,
                 priority,
                 monthly,
+                monthly_day,
+                monthly_week,
+                monthly_dow,
             )
             .await
         }
@@ -113,16 +119,11 @@ async fn create(
     window_minutes: i64,
     horizon_days: i64,
     priority: i32,
-    monthly: bool,
+    monthly: Option<String>,
+    monthly_day: Option<u8>,
+    monthly_week: Option<String>,
+    monthly_dow: Option<String>,
 ) -> Result<ExitCode> {
-    if monthly {
-        bail!(
-            "monthly recurrence is not described by the pinned Tastile OpenAPI \
-             (SourceGenerationSchema.kind documents 0 = one-time and 1 = recurring). \
-             Refusing to approximate it as a daily recurrence — wait for the \
-             monthly contract to ship, or model the month with explicit dates."
-        );
-    }
     if duration <= 0 {
         bail!("--duration must be a positive number of minutes");
     }
@@ -135,7 +136,7 @@ async fn create(
         None => {
             let title = title.ok_or_else(|| {
                 anyhow!(
-                    "provide --title together with a schedule (--once, --daily or --weekly), \
+                    "provide --title together with a schedule (--once, --daily, --weekly or --monthly), \
                      or use --from-json"
                 )
             })?;
@@ -143,10 +144,21 @@ async fn create(
                 && (start_date.is_some() || utc_offset.is_some() || !exclude.is_empty())
             {
                 bail!(
-                    "--start-date, --utc-offset, and --exclude apply only to recurring --daily or --weekly schedules; --once already contains an exact instant"
+                    "--start-date, --utc-offset, and --exclude apply only to recurring --daily, --weekly or --monthly schedules; --once already contains an exact instant"
                 );
             }
-            let schedule = build_schedule_input(once, daily, weekly, days, start_date, utc_offset)?;
+            let schedule = build_schedule_input(
+                once,
+                daily,
+                weekly,
+                days,
+                start_date,
+                utc_offset,
+                monthly,
+                monthly_day,
+                monthly_week,
+                monthly_dow,
+            )?;
             for date in &exclude {
                 parse_excluded_date(date)?;
             }
@@ -212,6 +224,7 @@ fn horizon_end(start: DateTime<Utc>, days: i64) -> Result<DateTime<Utc>> {
 }
 
 /// Turn the convenience flags into a recurrence the contract can express.
+#[allow(clippy::too_many_arguments)]
 fn build_schedule_input(
     once: Option<String>,
     daily: Option<String>,
@@ -219,17 +232,26 @@ fn build_schedule_input(
     days: Option<String>,
     start_date: Option<String>,
     utc_offset: Option<i32>,
+    monthly: Option<String>,
+    monthly_day: Option<u8>,
+    monthly_week: Option<String>,
+    monthly_dow: Option<String>,
 ) -> Result<ScheduleInput> {
-    if [once.is_some(), daily.is_some(), weekly.is_some()]
-        .into_iter()
-        .filter(|set| *set)
-        .count()
+    if [
+        once.is_some(),
+        daily.is_some(),
+        weekly.is_some(),
+        monthly.is_some(),
+    ]
+    .into_iter()
+    .filter(|set| *set)
+    .count()
         > 1
     {
-        bail!("choose exactly one of --once, --daily or --weekly");
+        bail!("choose exactly one of --once, --daily, --weekly or --monthly");
     }
     if once.is_some() && (days.is_some() || start_date.is_some() || utc_offset.is_some()) {
-        bail!("--days, --start-date and --utc-offset apply only to --daily or --weekly");
+        bail!("--days, --start-date and --utc-offset apply only to --daily, --weekly or --monthly");
     }
     if daily.is_some() && days.is_some() {
         bail!("--days is only valid with --weekly");
@@ -259,15 +281,63 @@ fn build_schedule_input(
         let anchor = simple_input::local_instant(date, time, offset)?;
         return Ok(ScheduleInput::Weekly { anchor, weekdays });
     }
-    bail!("specify a schedule: --once RFC3339, --daily HH:MM or --weekly HH:MM --days mon,wed")
+    if let Some(raw) = monthly {
+        let time = simple_input::parse_clock(&raw)?;
+        let anchor = simple_input::local_instant(date, time, offset)?;
+        let rule =
+            parse_monthly_rule(monthly_day, monthly_week.as_deref(), monthly_dow.as_deref())?;
+        return Ok(ScheduleInput::Monthly { anchor, rule });
+    }
+    bail!(
+        "specify a schedule: --once RFC3339, --daily HH:MM, --weekly HH:MM --days mon,wed or --monthly HH:MM with a monthly rule"
+    )
+}
+
+/// Resolve the monthly rule flags into a contract `monthly_rule` selector.
+/// Exactly one of `--monthly-day` or the `--monthly-week` + `--monthly-dow`
+/// pair must be given.
+fn parse_monthly_rule(
+    day: Option<u8>,
+    week: Option<&str>,
+    dow: Option<&str>,
+) -> Result<simple_input::MonthlyRuleSpec> {
+    match (day, week, dow) {
+        (Some(day), None, None) => {
+            if !(1..=31).contains(&day) {
+                bail!("--monthly-day must be between 1 and 31");
+            }
+            Ok(simple_input::MonthlyRuleSpec::ByDay(day))
+        }
+        (None, Some(week_raw), Some(dow_raw)) => {
+            let week_of_month = match week_raw.trim().to_ascii_lowercase().as_str() {
+                "last" => 5u8,
+                other => other
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|w| (1..=5).contains(w))
+                    .ok_or_else(|| {
+                        anyhow!("invalid --monthly-week `{week_raw}`; expected 1..=5 or `last`")
+                    })?,
+            };
+            let weekday = simple_input::Weekday::parse(dow_raw)?;
+            Ok(simple_input::MonthlyRuleSpec::ByWeekday {
+                week: week_of_month,
+                weekday,
+            })
+        }
+        _ => bail!(
+            "--monthly needs exactly one rule: --monthly-day N (1..=31), \
+             or --monthly-week N|last together with --monthly-dow mon|tue|wed|thu|fri|sat|sun"
+        ),
+    }
 }
 
 fn generation_offset(schedule: &ScheduleInput, requested_offset: Option<i32>) -> Option<i32> {
     match schedule {
         ScheduleInput::OneTime { .. } => None,
-        ScheduleInput::Daily { .. } | ScheduleInput::Weekly { .. } => {
-            Some(requested_offset.unwrap_or(0))
-        }
+        ScheduleInput::Daily { .. }
+        | ScheduleInput::Weekly { .. }
+        | ScheduleInput::Monthly { .. } => Some(requested_offset.unwrap_or(0)),
     }
 }
 
@@ -511,15 +581,146 @@ mod tests {
     use super::*;
 
     #[test]
-    fn monthly_is_refused_instead_of_approximated() {
-        let draft = build_schedule_input(None, None, None, None, None, None);
-        assert!(draft.is_err());
+    fn monthly_by_day_builds_the_contract_rule() {
+        let input = build_schedule_input(
+            None,
+            None,
+            None,
+            None,
+            Some("2026-11-20".to_string()),
+            Some(540),
+            Some("09:00".to_string()),
+            Some(15),
+            None,
+            None,
+        )
+        .unwrap();
+        match input {
+            ScheduleInput::Monthly {
+                rule: simple_input::MonthlyRuleSpec::ByDay(15),
+                ..
+            } => {}
+            other => panic!("unexpected schedule input: {other:?}"),
+        }
+        let plan = simple_input::build_generation(&input, &[], Some(540));
+        assert_eq!(plan.generation["kind"], serde_json::json!(3));
+        assert_eq!(
+            plan.generation["monthly_rule"]["kind"],
+            serde_json::json!(0)
+        );
+        assert_eq!(
+            plan.generation["monthly_rule"]["day_of_month"],
+            serde_json::json!(15)
+        );
+        assert!(plan.generation.get("interval_ms").is_none());
+    }
+
+    #[test]
+    fn monthly_by_weekday_builds_the_contract_rule() {
+        let input = build_schedule_input(
+            None,
+            None,
+            None,
+            None,
+            Some("2026-11-20".to_string()),
+            Some(540),
+            Some("09:00".to_string()),
+            None,
+            Some("last".to_string()),
+            Some("fri".to_string()),
+        )
+        .unwrap();
+        match input {
+            ScheduleInput::Monthly {
+                rule:
+                    simple_input::MonthlyRuleSpec::ByWeekday {
+                        week: 5,
+                        weekday: simple_input::Weekday::Fri,
+                    },
+                ..
+            } => {}
+            other => panic!("unexpected schedule input: {other:?}"),
+        }
+        let plan = simple_input::build_generation(&input, &[], Some(540));
+        assert_eq!(plan.generation["kind"], serde_json::json!(3));
+        assert_eq!(
+            plan.generation["monthly_rule"]["kind"],
+            serde_json::json!(1)
+        );
+        assert_eq!(
+            plan.generation["monthly_rule"]["week_of_month"],
+            serde_json::json!(5)
+        );
+        assert_eq!(
+            plan.generation["monthly_rule"]["weekday"],
+            serde_json::json!(5)
+        );
+    }
+
+    #[test]
+    fn monthly_requires_exactly_one_rule() {
+        let no_rule = build_schedule_input(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("09:00".to_string()),
+            None,
+            None,
+            None,
+        );
+        assert!(no_rule.is_err());
+        let week_without_dow = build_schedule_input(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("09:00".to_string()),
+            None,
+            Some("2".to_string()),
+            None,
+        );
+        assert!(week_without_dow.is_err());
+        let bad_day = build_schedule_input(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("09:00".to_string()),
+            Some(0),
+            None,
+            None,
+        );
+        assert!(bad_day.is_err());
+        let bad_week = build_schedule_input(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("09:00".to_string()),
+            None,
+            Some("6".to_string()),
+            Some("mon".to_string()),
+        );
+        assert!(bad_week.is_err());
     }
 
     #[test]
     fn once_parses_an_exact_instant() {
         let input = build_schedule_input(
             Some("2026-11-20T09:00:00Z".to_string()),
+            None,
+            None,
+            None,
+            None,
             None,
             None,
             None,
@@ -539,6 +740,10 @@ mod tests {
             Some("mon".to_string()),
             None,
             None,
+            None,
+            None,
+            None,
+            None,
         )
         .unwrap_err();
         assert!(err.to_string().contains("choose exactly one"));
@@ -552,6 +757,10 @@ mod tests {
             None,
             None,
             Some("2026-11-20".to_string()),
+            None,
+            None,
+            None,
+            None,
             None,
         )
         .unwrap();
@@ -567,6 +776,10 @@ mod tests {
             None,
             Some("2026-11-20".to_string()),
             Some(540),
+            None,
+            None,
+            None,
+            None,
         )
         .unwrap_err();
         assert!(err.to_string().contains("--days"));
@@ -581,6 +794,10 @@ mod tests {
             Some("mon,wed,fri".to_string()),
             Some("2026-11-20".to_string()),
             Some(540),
+            None,
+            None,
+            None,
+            None,
         )
         .unwrap();
         match input {
