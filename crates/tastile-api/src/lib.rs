@@ -43,6 +43,7 @@ mod drift;
 pub mod error;
 pub mod executions;
 pub mod model;
+pub mod ops;
 pub mod prompts;
 pub mod schedule;
 pub mod source_tiles;
