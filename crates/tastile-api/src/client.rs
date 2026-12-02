@@ -191,6 +191,26 @@ impl ApiClient {
         resp.json::<T>().await.map_err(ApiError::Transport)
     }
 
+    /// Unauthenticated `GET` whose JSON body is decoded regardless of HTTP
+    /// status. Operational endpoints (`/v1/ready`) report failure state in
+    /// the body with a non-2xx status, so callers need the payload even on
+    /// errors. Returns `(status, body)`; body is `Null` when absent or
+    /// non-JSON.
+    pub async fn get_json_unauthenticated(
+        &self,
+        path: &str,
+    ) -> ApiResult<(u16, serde_json::Value)> {
+        let url = self.url(path)?;
+        let resp = self.inner.get(url).send().await?;
+        let status = resp.status().as_u16();
+        let body = resp
+            .json::<serde_json::Value>()
+            .await
+            .unwrap_or(serde_json::Value::Null);
+        debug!(path, status, "unauthenticated GET done");
+        Ok((status, body))
+    }
+
     /// `DELETE` with a JSON body. Used by `DELETE /v1/owners/{kind}/{id}`.
     pub async fn delete_json<B: Serialize, T: DeserializeOwned>(
         &self,

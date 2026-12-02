@@ -65,6 +65,63 @@ pub async fn run(cfg: tastile_config::Config) -> Result<ExitCode> {
     };
     crate::outln!();
 
+    // Core operational state: /v1/health carries version + build identity,
+    // /v1/ready distinguishes "reachable" from "migration satisfied"
+    // (Muse P8 / core#301). A not-ready core fails the diagnostic.
+    crate::outln!("Core status:");
+    let mut core_ready = api_up;
+    match tastile_api::ops::get_health(&api).await {
+        Ok((status, Some(view))) => {
+            crate::outln!("  GET /v1/health: {status} status={}", view.status);
+            crate::outln!("  core version:   {}", view.version);
+            if let Some(id) = &view.build_identity {
+                if let Some(sha) = &id.commit_sha {
+                    crate::outln!("  core commit:    {sha}");
+                }
+            }
+        }
+        Ok((status, None)) => crate::outln!("  GET /v1/health: {status} (unrecognized body)"),
+        Err(e) => crate::outln!("  GET /v1/health: error: {e}"),
+    }
+    match tastile_api::ops::get_ready(&api).await {
+        Ok(probe) => {
+            if let Some(view) = &probe.view {
+                crate::outln!(
+                    "  GET /v1/ready:  {} status={} db={} migration={} minimum={}",
+                    probe.http_status,
+                    view.status,
+                    view.database,
+                    view.migration,
+                    view.minimum_migration
+                );
+                if let (Some(latest), Some(count)) =
+                    (&view.applied_migration_latest, view.applied_migration_count)
+                {
+                    crate::outln!("  applied:        {latest} ({count} migrations)");
+                }
+                core_ready = probe.http_status == 200 && view.status == "ready";
+                if !core_ready {
+                    crate::outln!("  hint:           core is not ready; apply pending migrations");
+                }
+            } else if probe.http_status == 404 {
+                // Pre-ops-endpoint cores have no /v1/ready; skip rather
+                // than fail the diagnostic against older deployments.
+                crate::outln!("  GET /v1/ready:  404 (endpoint absent; skipped)");
+            } else {
+                crate::outln!(
+                    "  GET /v1/ready:  {} (unrecognized body)",
+                    probe.http_status
+                );
+                core_ready = false;
+            }
+        }
+        Err(e) => {
+            crate::outln!("  GET /v1/ready:  error: {e}");
+            core_ready = false;
+        }
+    }
+    crate::outln!();
+
     // Verify the stored credential against the live API instead of relying
     // on the reachability probe alone: an expired or revoked token must be
     // reported as an auth failure with a recovery hint (cli#35).
@@ -100,7 +157,7 @@ pub async fn run(cfg: tastile_config::Config) -> Result<ExitCode> {
     crate::outln!();
 
     crate::outln!("Done.");
-    Ok(if auth_ok {
+    Ok(if auth_ok && core_ready {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
