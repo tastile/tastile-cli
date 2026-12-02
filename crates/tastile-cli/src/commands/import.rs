@@ -6,10 +6,13 @@
 //! express, and diffs the artifact's sources against the remote owner so
 //! the operator sees exactly what an apply would create or replace.
 //!
-//! Apply is intentionally not implemented yet: intra-artifact references
-//! (flow → plan / relation → source) carry server UUIDs from the source
-//! Core, and `POST /v1/source-tiles` assigns fresh IDs, so a correct apply
-//! needs the stable-identity design tracked on cli#54 / core#410.
+//! Apply identity: the server assigns fresh `source_tile_id`s on create
+//! and never persists `source_client_local_id` (v1/14 §17-5), so remote
+//! matching uses `tile.external_id` — the artifact's own value when
+//! present, otherwise a stamped `tastile-import:<source_tile_id>` key.
+//! Writes carry deterministic idempotency keys derived from the target
+//! owner + artifact source, so a retried apply replays stored responses
+//! instead of duplicating tiles.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -106,6 +109,10 @@ struct PlanEntry {
     source_tile_id: Uuid,
     title: String,
     action: PlanAction,
+    /// Remote tile id when the source already exists remotely.
+    remote_id: Option<Uuid>,
+    /// `true` when matched via `external_id` (imported lineage).
+    via_external_id: bool,
 }
 
 pub async fn run(cfg: tastile_config::Config, args: ImportArgs) -> Result<ExitCode> {
@@ -134,6 +141,164 @@ pub async fn run(cfg: tastile_config::Config, args: ImportArgs) -> Result<ExitCo
     }
 }
 
+/// `external_id` stamped on created tiles when the artifact carries none.
+/// The server assigns fresh `source_tile_id`s and never persists
+/// `source_client_local_id` (v1/14 §17-5), so this stable key is what
+/// lets a later preview/apply recognise an already-imported tile.
+fn stamped_external_id(source_tile_id: Uuid) -> String {
+    format!("tastile-import:{source_tile_id}")
+}
+
+/// External-id candidates for remote matching, most specific first: the
+/// artifact's own `external_id` (when present), then the stamped
+/// fallback. A tile imported before the artifact gained an
+/// `external_id` still matches via the stamped key, and the follow-up
+/// update rewrites the field to the artifact value.
+fn external_id_candidates(source: &SourceExport) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Some(ext) = &source.write.source.external_id {
+        keys.push(ext.clone());
+    }
+    let stamped = stamped_external_id(source.source_tile_id);
+    if !keys.iter().any(|k| k == &stamped) {
+        keys.push(stamped);
+    }
+    keys
+}
+
+/// Deterministic idempotency key for one import write. The server
+/// replays the stored `CommandResponse` for a repeated key + identical
+/// request, so a retried apply cannot duplicate tiles; the key embeds
+/// the target owner because `v1_idempotency` is keyed globally.
+fn import_idempotency_key(
+    target_owner: Uuid,
+    artifact_owner: Uuid,
+    remote_id: Uuid,
+    op: &str,
+) -> Uuid {
+    Uuid::new_v5(
+        &Uuid::NAMESPACE_URL,
+        format!("tastile-cli-import:{target_owner}:{artifact_owner}:{remote_id}:{op}").as_bytes(),
+    )
+}
+
+/// Resolve the target owner for idempotency keys: remote rows carry it,
+/// otherwise the pinned credential owner, otherwise the credential
+/// subject (file-backed credentials store the owner UUID there).
+fn target_owner_id(ctx: &AppContext, remote: &[SourceTileRead]) -> Option<Uuid> {
+    remote
+        .first()
+        .map(|tile| tile.owner_id)
+        .or_else(|| ctx.credential_owner_id())
+        .or_else(|| ctx.subject.as_deref().and_then(|s| Uuid::parse_str(s).ok()))
+}
+
+/// How one artifact source maps onto the remote owner.
+struct Classified {
+    action: PlanAction,
+    /// Remote tile id writes must target; `None` for create.
+    remote_id: Option<Uuid>,
+    /// Remote `plan_id` for update payloads (create learns it from
+    /// `aggregate_meta` instead).
+    remote_plan_id: Option<Uuid>,
+    /// `true` when the match came from `external_id` rather than the
+    /// artifact `source_tile_id` (fresh-import lineage: revision
+    /// comparison is meaningless, so these always update).
+    via_external_id: bool,
+    /// External-id key that matched, preserved on update so later
+    /// imports keep matching.
+    matched_external_id: Option<String>,
+}
+
+/// Diff every artifact source against the remote owner. Shared by
+/// `preview` (display) and `apply` (writes) so both agree on the plan.
+fn classify_sources(
+    artifact: &Artifact,
+    remote: &[SourceTileRead],
+) -> Result<BTreeMap<Uuid, Classified>> {
+    let remote_by_id: BTreeMap<Uuid, &SourceTileRead> =
+        remote.iter().map(|t| (t.source_tile_id, t)).collect();
+    let mut remote_by_external_id: BTreeMap<&str, &SourceTileRead> = BTreeMap::new();
+    for tile in remote {
+        if let Some(ext) = &tile.external_id {
+            remote_by_external_id.insert(ext.as_str(), tile);
+        }
+    }
+
+    let mut out = BTreeMap::new();
+    // A remote tile may only be claimed once: two artifact sources
+    // resolving to the same remote id would silently overwrite each
+    // other across the two-phase write.
+    let mut claimed: BTreeMap<Uuid, Uuid> = BTreeMap::new();
+    for source in &artifact.sources {
+        let classified = if let Some(tile) = remote_by_id.get(&source.source_tile_id) {
+            let action = if tile.source_state == 3 {
+                PlanAction::Revive {
+                    remote_revision: tile.revision,
+                }
+            } else if tile.title == source.write.source.title
+                && tile.revision == source.write.source.revision
+            {
+                PlanAction::Unchanged
+            } else {
+                PlanAction::Update {
+                    remote_revision: tile.revision,
+                }
+            };
+            Classified {
+                action,
+                remote_id: Some(tile.source_tile_id),
+                remote_plan_id: Some(tile.plan_id),
+                via_external_id: false,
+                matched_external_id: None,
+            }
+        } else {
+            let mut matched = None;
+            for key in external_id_candidates(source) {
+                if let Some(tile) = remote_by_external_id.get(key.as_str()) {
+                    matched = Some((key, tile));
+                    break;
+                }
+            }
+            match matched {
+                Some((key, tile)) => Classified {
+                    action: if tile.source_state == 3 {
+                        PlanAction::Revive {
+                            remote_revision: tile.revision,
+                        }
+                    } else {
+                        PlanAction::Update {
+                            remote_revision: tile.revision,
+                        }
+                    },
+                    remote_id: Some(tile.source_tile_id),
+                    remote_plan_id: Some(tile.plan_id),
+                    via_external_id: true,
+                    matched_external_id: Some(key),
+                },
+                None => Classified {
+                    action: PlanAction::Create,
+                    remote_id: None,
+                    remote_plan_id: None,
+                    via_external_id: false,
+                    matched_external_id: None,
+                },
+            }
+        };
+        if let Some(remote_id) = classified.remote_id {
+            if let Some(other) = claimed.insert(remote_id, source.source_tile_id) {
+                bail!(
+                    "artifact sources {other} and {} both match remote tile \
+                     {remote_id}; refusing an ambiguous import",
+                    source.source_tile_id
+                );
+            }
+        }
+        out.insert(source.source_tile_id, classified);
+    }
+    Ok(out)
+}
+
 async fn preview(ctx: &AppContext, path: &str, json: bool) -> Result<ExitCode> {
     let artifact = load_artifact(path)?;
     let problems = validate(&artifact);
@@ -148,38 +313,20 @@ async fn preview(ctx: &AppContext, path: &str, json: bool) -> Result<ExitCode> {
         );
     }
 
-    // Remote diff: index live source tiles by id. CANCELLED tiles still
-    // occupy the id space, so they are kept for the Revive classification.
+    // Remote diff: index live source tiles by id and external_id. CANCELLED
+    // tiles still occupy both key spaces, so they classify as Revive.
     let remote = crate::app::list_source_tiles(ctx, None).await?;
-    let remote_by_id: BTreeMap<Uuid, tastile_api::source_tiles::SourceTileRead> =
-        remote.into_iter().map(|t| (t.source_tile_id, t)).collect();
+    let classified = classify_sources(&artifact, &remote)?;
 
     let mut entries = Vec::with_capacity(artifact.sources.len());
     for source in &artifact.sources {
-        let write = &source.write;
-        let action = match remote_by_id.get(&source.source_tile_id) {
-            None => PlanAction::Create,
-            Some(remote_tile) if remote_tile.source_state == 3 => PlanAction::Revive {
-                remote_revision: remote_tile.revision,
-            },
-            Some(remote_tile) => {
-                // Cheap first pass: identical title + revision means the
-                // remote tile has not moved since a previous import.
-                if remote_tile.title == write.source.title
-                    && remote_tile.revision == write.source.revision
-                {
-                    PlanAction::Unchanged
-                } else {
-                    PlanAction::Update {
-                        remote_revision: remote_tile.revision,
-                    }
-                }
-            }
-        };
+        let class = &classified[&source.source_tile_id];
         entries.push(PlanEntry {
             source_tile_id: source.source_tile_id,
-            title: write.source.title.clone(),
-            action,
+            title: source.write.source.title.clone(),
+            action: class.action.clone(),
+            remote_id: class.remote_id,
+            via_external_id: class.via_external_id,
         });
     }
 
@@ -201,6 +348,11 @@ async fn preview(ctx: &AppContext, path: &str, json: bool) -> Result<ExitCode> {
                         | PlanAction::Revive { remote_revision } => Some(*remote_revision),
                         _ => None,
                     },
+                    "remote_id": e.remote_id,
+                    "matched_by": e
+                        .via_external_id
+                        .then_some("external_id")
+                        .or(e.remote_id.map(|_| "source_tile_id")),
                 })
             })
             .collect();
@@ -214,10 +366,29 @@ async fn preview(ctx: &AppContext, path: &str, json: bool) -> Result<ExitCode> {
                     format!("update (remote revision {remote_revision})")
                 }
                 PlanAction::Revive { remote_revision } => {
-                    format!("revive cancelled tile (remote revision {remote_revision})")
+                    format!(
+                        "update cancelled tile (remote revision {remote_revision}; \
+                         stays cancelled — there is no revive command)"
+                    )
                 }
             };
-            crate::outln!("{}  {}  {}", entry.source_tile_id, action, entry.title);
+            let matched = if entry.via_external_id {
+                "  [external_id match]"
+            } else {
+                ""
+            };
+            let remote = entry
+                .remote_id
+                .map(|id| format!("  -> {id}"))
+                .unwrap_or_default();
+            crate::outln!(
+                "{}  {}  {}{}{}",
+                entry.source_tile_id,
+                action,
+                entry.title,
+                matched,
+                remote
+            );
         }
         let creates = entries
             .iter()
@@ -239,10 +410,6 @@ async fn preview(ctx: &AppContext, path: &str, json: bool) -> Result<ExitCode> {
         crate::outln!(
             "{} source(s): {creates} create, {updates} update/revive, {unchanged} unchanged",
             entries.len()
-        );
-        crate::outln!(
-            "note: apply is not implemented yet (cli#54) — intra-artifact \
-             references need the stable-identity design from core#410"
         );
     }
     Ok(ExitCode::SUCCESS)
@@ -547,6 +714,26 @@ fn to_create_schedule(
     serde_json::from_value(value).context("convert source schedule to write shape")
 }
 
+/// `external_id` override for an update payload. `None` keeps the
+/// artifact's write shape verbatim (same-owner round-trip); `Some` is
+/// used for external_id-matched tiles so the matching key survives the
+/// rewrite — the artifact's own value when present, else the key that
+/// matched.
+fn update_external_id(source: &SourceExport, class: &Classified) -> Option<String> {
+    if !class.via_external_id {
+        return None;
+    }
+    Some(
+        source
+            .write
+            .source
+            .external_id
+            .clone()
+            .or_else(|| class.matched_external_id.clone())
+            .expect("external_id-matched class always carries a key"),
+    )
+}
+
 /// Shared payload fields for create/update — identical on the wire.
 struct WritePayload {
     tile: tastile_api::source_tiles::ScheduleTileDefinition,
@@ -568,6 +755,7 @@ fn build_write_payload(
     plan_map: &BTreeMap<Uuid, Uuid>,
     remote_ids: &BTreeSet<Uuid>,
     horizon: &Span,
+    external_id: Option<String>,
 ) -> Result<WritePayload> {
     let self_clid = *clid_of.get(&source.source_tile_id).ok_or_else(|| {
         anyhow!(
@@ -587,8 +775,12 @@ fn build_write_payload(
         .map(|flow| remap_value(flow, plan_map))
         .collect();
     let relations = rewrite_relations(&definition.relations, self_clid, clid_of, remote_ids)?;
+    let mut tile = definition.tile.clone();
+    if let Some(ext) = external_id {
+        tile.external_id = Some(ext);
+    }
     Ok(WritePayload {
-        tile: definition.tile.clone(),
+        tile,
         plan: definition.plan.clone(),
         flows,
         schedule: to_create_schedule(&source.write.source.schedule)?,
@@ -652,12 +844,12 @@ async fn apply(
     }
     let horizon = resolve_horizon(horizon_days, horizon_start, horizon_end)?;
 
-    // Remote state: classify every artifact source and index live ids for
-    // relation endpoint verification.
+    // Remote state: classify every artifact source (by id, then by
+    // external_id) and index live ids for relation endpoint verification.
     let remote = crate::app::list_source_tiles(ctx, None).await?;
-    let remote_by_id: BTreeMap<Uuid, SourceTileRead> =
-        remote.into_iter().map(|t| (t.source_tile_id, t)).collect();
-    let remote_ids: BTreeSet<Uuid> = remote_by_id.keys().copied().collect();
+    let remote_ids: BTreeSet<Uuid> = remote.iter().map(|t| t.source_tile_id).collect();
+    let classified = classify_sources(&artifact, &remote)?;
+    let target_owner = target_owner_id(ctx, &remote);
 
     // Fresh client-local ids bind `local` relation refs and the payload's
     // source_client_local_id within this apply run.
@@ -667,35 +859,12 @@ async fn apply(
         .map(|s| (s.source_tile_id, Uuid::new_v4()))
         .collect();
 
-    enum Kind {
-        Create,
-        Update { revision: i64, plan_id: Uuid },
-    }
-    let mut kinds: BTreeMap<Uuid, Kind> = BTreeMap::new();
-    for source in &artifact.sources {
-        kinds.insert(
-            source.source_tile_id,
-            match remote_by_id.get(&source.source_tile_id) {
-                None => Kind::Create,
-                Some(remote_tile) if remote_tile.source_state == 3 => Kind::Update {
-                    revision: remote_tile.revision,
-                    plan_id: remote_tile.plan_id,
-                },
-                Some(remote_tile)
-                    if remote_tile.title == source.write.source.title
-                        && remote_tile.revision == source.write.source.revision =>
-                {
-                    // Cheap unchanged check: identical title+revision means
-                    // this core already applied this exact artifact state.
-                    continue;
-                }
-                Some(remote_tile) => Kind::Update {
-                    revision: remote_tile.revision,
-                    plan_id: remote_tile.plan_id,
-                },
-            },
-        );
-    }
+    let is_update = |source: &SourceExport| {
+        matches!(
+            classified[&source.source_tile_id].action,
+            PlanAction::Update { .. } | PlanAction::Revive { .. }
+        )
+    };
 
     // Preflight: build every payload once so relation/external-ref errors
     // surface before the first write. For Create sources the plan map is
@@ -703,14 +872,24 @@ async fn apply(
     // phase B, so payloads are rebuilt there anyway.
     let mut preflight_plan_map: BTreeMap<Uuid, Uuid> = BTreeMap::new();
     for source in &artifact.sources {
-        if let Some(Kind::Update { plan_id, .. }) = kinds.get(&source.source_tile_id) {
-            preflight_plan_map.insert(source.write.source.plan_id, *plan_id);
+        let class = &classified[&source.source_tile_id];
+        if is_update(source) {
+            if let Some(remote_plan) = class.remote_plan_id {
+                preflight_plan_map.insert(source.write.source.plan_id, remote_plan);
+            }
         }
     }
     for source in &artifact.sources {
-        if matches!(kinds.get(&source.source_tile_id), Some(Kind::Update { .. })) {
-            build_write_payload(source, &clid_of, &preflight_plan_map, &remote_ids, &horizon)
-                .with_context(|| format!("source {} payload failed", source.source_tile_id))?;
+        if is_update(source) {
+            build_write_payload(
+                source,
+                &clid_of,
+                &preflight_plan_map,
+                &remote_ids,
+                &horizon,
+                update_external_id(source, &classified[&source.source_tile_id]),
+            )
+            .with_context(|| format!("source {} payload failed", source.source_tile_id))?;
         } else {
             // Create payloads still need relation rewriting validated; flows
             // pass through verbatim (targets remapped in phase B).
@@ -725,25 +904,30 @@ async fn apply(
 
     if dry_run {
         for source in &artifact.sources {
-            let action = match kinds.get(&source.source_tile_id) {
-                None => "unchanged",
-                Some(Kind::Create) => "create",
-                Some(Kind::Update { .. }) => "update",
+            let class = &classified[&source.source_tile_id];
+            let (action, detail) = match &class.action {
+                PlanAction::Create => ("create", String::new()),
+                PlanAction::Unchanged => ("unchanged", String::new()),
+                PlanAction::Update { remote_revision } | PlanAction::Revive { remote_revision } => {
+                    ("update", format!("remote revision {remote_revision}"))
+                }
             };
             outcomes.push(ApplyOutcome {
                 source_tile_id: source.source_tile_id,
                 title: source.write.source.title.clone(),
-                action: match action {
-                    "unchanged" => "unchanged",
-                    "create" => "create",
-                    _ => "update",
-                },
-                detail: String::new(),
+                action,
+                detail,
             });
         }
     } else {
         let _permit = crate::app::guard_write(ctx).await?;
         let token = ctx.require_token()?.clone();
+        let target_owner = target_owner.ok_or_else(|| {
+            anyhow!(
+                "cannot determine the target owner for idempotent import keys; \
+                 the credential carries no owner and the remote owner has no tiles"
+            )
+        })?;
 
         // `created`: artifact source_tile_id -> (new remote source_tile_id,
         // new plan_id, post-create revision).
@@ -755,12 +939,23 @@ async fn apply(
         // Phase A1: updates. Their effective plan ids are already known
         // (the remote tile's own plan), so flows remap completely here.
         for source in &artifact.sources {
-            let Some(Kind::Update { revision, .. }) = kinds.get(&source.source_tile_id) else {
+            let class = &classified[&source.source_tile_id];
+            let (PlanAction::Update { remote_revision } | PlanAction::Revive { remote_revision }) =
+                &class.action
+            else {
                 continue;
             };
-            let payload =
-                build_write_payload(source, &clid_of, &preflight_plan_map, &remote_ids, &horizon)?;
-            let req =
+            let remote_revision = *remote_revision;
+            let remote_id = class.remote_id.expect("update class has remote_id");
+            let payload = build_write_payload(
+                source,
+                &clid_of,
+                &preflight_plan_map,
+                &remote_ids,
+                &horizon,
+                update_external_id(source, class),
+            )?;
+            let mut req =
                 tastile_api::source_tiles::UpdateSourceTileRequest::new(UpdateSourceTilePayload {
                     tile: payload.tile,
                     plan: payload.plan,
@@ -770,38 +965,50 @@ async fn apply(
                     relations: Some(payload.relations),
                     source_client_local_id: Some(payload.source_client_local_id),
                 })
-                .with_expected_revision(*revision);
-            let response = tastile_api::source_tiles::update_source_tile(
-                ctx,
-                &token,
-                source.source_tile_id,
-                &req,
-            )
-            .await
-            .with_context(|| format!("update {} failed", source.source_tile_id))?;
+                .with_expected_revision(remote_revision);
+            req.idempotency_key = import_idempotency_key(
+                target_owner,
+                artifact.owner_id,
+                remote_id,
+                &format!("update:{remote_revision}"),
+            );
+            let response =
+                tastile_api::source_tiles::update_source_tile(ctx, &token, remote_id, &req)
+                    .await
+                    .with_context(|| format!("update {remote_id} failed"))?;
             if let Some(rev) = response.revision {
-                post_revision.insert(source.source_tile_id, rev);
+                post_revision.insert(remote_id, rev);
             }
             outcomes.push(ApplyOutcome {
                 source_tile_id: source.source_tile_id,
                 title: source.write.source.title.clone(),
                 action: "update",
-                detail: format!("revision {revision}"),
+                detail: format!("as {remote_id}"),
             });
         }
 
         // Phase A2: creates. Flows go verbatim (target_plan_id has no FK);
-        // phase B rewrites them once every new plan id is known.
+        // phase B rewrites them once every new plan id is known. The
+        // stamped/preserved external_id gives later runs a stable match.
         for source in &artifact.sources {
-            if !matches!(kinds.get(&source.source_tile_id), Some(Kind::Create)) {
+            if classified[&source.source_tile_id].action != PlanAction::Create {
                 continue;
             }
             let definition = source.write.definition.as_ref().unwrap();
             let self_clid = clid_of[&source.source_tile_id];
             let relations =
                 rewrite_relations(&definition.relations, self_clid, &clid_of, &remote_ids)?;
+            let mut tile = definition.tile.clone();
+            tile.external_id = Some(
+                source
+                    .write
+                    .source
+                    .external_id
+                    .clone()
+                    .unwrap_or_else(|| stamped_external_id(source.source_tile_id)),
+            );
             let payload = CreateSourceTilePayload {
-                tile: definition.tile.clone(),
+                tile,
                 plan: definition.plan.clone(),
                 flows: definition.flows.clone(),
                 schedule: to_create_schedule(&source.write.source.schedule)?,
@@ -809,7 +1016,13 @@ async fn apply(
                 relations: Some(relations),
                 source_client_local_id: Some(self_clid),
             };
-            let req = CreateSourceTileRequest::new(payload);
+            let mut req = CreateSourceTileRequest::new(payload);
+            req.idempotency_key = import_idempotency_key(
+                target_owner,
+                artifact.owner_id,
+                source.source_tile_id,
+                "create",
+            );
             let response: CommandResponse =
                 tastile_api::source_tiles::create_source_tile(ctx, &token, &req)
                     .await
@@ -875,7 +1088,7 @@ async fn apply(
                 }
                 // Update-kind sources only need phase B when a flow target
                 // points at a just-created plan.
-                if matches!(kinds.get(&source.source_tile_id), Some(Kind::Update { .. })) {
+                if is_update(source) {
                     let definition = source.write.definition.as_ref().unwrap();
                     let mut targets = BTreeSet::new();
                     for flow in &definition.flows {
@@ -886,18 +1099,44 @@ async fn apply(
                     // source in practice; collisions would already be broken).
                     let needs = targets.iter().any(|t| created_plan_ids.contains(t));
                     if needs {
-                        phase_b.push((source.source_tile_id, source));
+                        phase_b.push((
+                            classified[&source.source_tile_id]
+                                .remote_id
+                                .expect("update class has remote_id"),
+                            source,
+                        ));
                     }
                 }
             }
 
             for (remote_id, source) in phase_b {
-                let payload =
-                    build_write_payload(source, &clid_of, &full_plan_map, &remote_ids, &horizon)?;
+                let class = &classified[&source.source_tile_id];
+                // Created sources must re-write the external_id stamped at
+                // create time or the phase-B PUT would clear the match key.
+                let external_id = if created.contains_key(&source.source_tile_id) {
+                    Some(
+                        source
+                            .write
+                            .source
+                            .external_id
+                            .clone()
+                            .unwrap_or_else(|| stamped_external_id(source.source_tile_id)),
+                    )
+                } else {
+                    update_external_id(source, class)
+                };
+                let payload = build_write_payload(
+                    source,
+                    &clid_of,
+                    &full_plan_map,
+                    &remote_ids,
+                    &horizon,
+                    external_id,
+                )?;
                 let revision = *post_revision
                     .get(&remote_id)
                     .ok_or_else(|| anyhow!("no post-phase-A revision for {remote_id}"))?;
-                let req = tastile_api::source_tiles::UpdateSourceTileRequest::new(
+                let mut req = tastile_api::source_tiles::UpdateSourceTileRequest::new(
                     UpdateSourceTilePayload {
                         tile: payload.tile,
                         plan: payload.plan,
@@ -909,6 +1148,12 @@ async fn apply(
                     },
                 )
                 .with_expected_revision(revision);
+                req.idempotency_key = import_idempotency_key(
+                    target_owner,
+                    artifact.owner_id,
+                    remote_id,
+                    &format!("update:{revision}"),
+                );
                 tastile_api::source_tiles::update_source_tile(ctx, &token, remote_id, &req)
                     .await
                     .with_context(|| format!("phase-B remap PUT {remote_id} failed"))?;
@@ -1221,5 +1466,126 @@ mod tests {
             err.to_string()
                 .contains("neither in the artifact nor on the target owner")
         );
+    }
+
+    // -- apply identity (external_id matching + idempotency keys) ---------
+
+    /// Build a `SourceTileRead` by mutating the minimal artifact's
+    /// `write.source` JSON — it already carries every required field.
+    fn remote_tile(
+        source_tile_id: Uuid,
+        external_id: Option<&str>,
+        source_state: i32,
+        revision: i64,
+        title: &str,
+    ) -> SourceTileRead {
+        let mut value = artifact_json();
+        let source = &mut value["sources"][0]["write"]["source"];
+        source["source_tile_id"] = json!(source_tile_id.to_string());
+        source["plan_id"] = json!(Uuid::new_v4().to_string());
+        source["external_id"] = external_id.map_or(Value::Null, |e| json!(e));
+        source["source_state"] = json!(source_state);
+        source["revision"] = json!(revision);
+        source["title"] = json!(title);
+        serde_json::from_value(source.clone()).expect("remote tile")
+    }
+
+    fn source_id() -> Uuid {
+        Uuid::parse_str(SOURCE).unwrap()
+    }
+
+    #[test]
+    fn classify_create_without_remote_match() {
+        let artifact = parse(artifact_json());
+        let classified = classify_sources(&artifact, &[]).unwrap();
+        let class = &classified[&source_id()];
+        assert_eq!(class.action, PlanAction::Create);
+        assert_eq!(class.remote_id, None);
+    }
+
+    #[test]
+    fn classify_unchanged_and_update_by_source_tile_id() {
+        let artifact = parse(artifact_json());
+        let write = &artifact.sources[0].write.source;
+        let same = remote_tile(source_id(), None, 0, write.revision, &write.title);
+        let classified = classify_sources(&artifact, &[same]).unwrap();
+        assert_eq!(classified[&source_id()].action, PlanAction::Unchanged);
+
+        let moved = remote_tile(source_id(), None, 0, write.revision + 5, "other title");
+        let classified = classify_sources(&artifact, &[moved]).unwrap();
+        let class = &classified[&source_id()];
+        assert!(matches!(class.action, PlanAction::Update { .. }));
+        assert_eq!(class.remote_id, Some(source_id()));
+        assert!(!class.via_external_id);
+    }
+
+    #[test]
+    fn classify_update_by_stamped_external_id() {
+        let mut value = artifact_json();
+        value["sources"][0]["write"]["source"]["external_id"] = Value::Null;
+        let artifact = parse(value);
+        let remote_id = Uuid::new_v4();
+        let stamped = stamped_external_id(source_id());
+        let remote = remote_tile(remote_id, Some(&stamped), 0, 3, "imported title");
+        let classified = classify_sources(&artifact, &[remote]).unwrap();
+        let class = &classified[&source_id()];
+        assert!(matches!(class.action, PlanAction::Update { .. }));
+        assert_eq!(class.remote_id, Some(remote_id));
+        assert!(class.via_external_id);
+        assert_eq!(class.matched_external_id.as_deref(), Some(stamped.as_str()));
+    }
+
+    #[test]
+    fn classify_prefers_artifact_external_id_over_stamped() {
+        let mut value = artifact_json();
+        value["sources"][0]["write"]["source"]["external_id"] = json!("muse-42");
+        let artifact = parse(value);
+        let remote_id = Uuid::new_v4();
+        let remote = remote_tile(remote_id, Some("muse-42"), 0, 1, "t");
+        let classified = classify_sources(&artifact, &[remote]).unwrap();
+        let class = &classified[&source_id()];
+        assert_eq!(class.matched_external_id.as_deref(), Some("muse-42"));
+    }
+
+    #[test]
+    fn classify_cancelled_remote_is_revive_update() {
+        let artifact = parse(artifact_json());
+        let write = &artifact.sources[0].write.source;
+        let remote = remote_tile(source_id(), None, 3, write.revision, &write.title);
+        let classified = classify_sources(&artifact, &[remote]).unwrap();
+        assert!(matches!(
+            classified[&source_id()].action,
+            PlanAction::Revive { .. }
+        ));
+    }
+
+    #[test]
+    fn classify_rejects_two_sources_claiming_one_remote() {
+        let mut value = artifact_json();
+        let mut second = value["sources"][0].clone();
+        second["source_tile_id"] = json!("019a0000-0000-7000-8000-0000000000a2");
+        second["write"]["source"]["source_tile_id"] = json!("019a0000-0000-7000-8000-0000000000a2");
+        // Both sources carry the same external_id → both match one remote.
+        second["write"]["source"]["external_id"] = json!("dup-ext");
+        value["sources"][0]["write"]["source"]["external_id"] = json!("dup-ext");
+        value["sources"].as_array_mut().unwrap().push(second);
+        let artifact = parse(value);
+        let remote_id = Uuid::new_v4();
+        let remote = remote_tile(remote_id, Some("dup-ext"), 0, 1, "t");
+        assert!(classify_sources(&artifact, &[remote]).is_err());
+    }
+
+    #[test]
+    fn idempotency_key_is_deterministic_and_scoped() {
+        let target = Uuid::new_v4();
+        let artifact_owner = Uuid::new_v4();
+        let remote = Uuid::new_v4();
+        let a = import_idempotency_key(target, artifact_owner, remote, "create");
+        let b = import_idempotency_key(target, artifact_owner, remote, "create");
+        assert_eq!(a, b);
+        let c = import_idempotency_key(target, artifact_owner, remote, "update:3");
+        assert_ne!(a, c);
+        let d = import_idempotency_key(Uuid::new_v4(), artifact_owner, remote, "create");
+        assert_ne!(a, d, "target owner must scope the key");
     }
 }
