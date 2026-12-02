@@ -380,6 +380,13 @@ pub struct CreateSourceTileDraft {
     /// Optional: user-supplied generation. Defaults to a minimal generation.
     #[serde(default)]
     pub generation: Option<serde_json::Value>,
+    /// Optional generation-time active condition (v1/14 §18-1): persisted
+    /// ConditionId UUID string or inline Condition AST.
+    #[serde(default)]
+    pub active_condition: Option<serde_json::Value>,
+    /// Optional occurrence scope window WindowRef (UUID string).
+    #[serde(default)]
+    pub scope_window: Option<serde_json::Value>,
     /// Optional source relations. A full update draft must provide this
     /// field explicitly because the read model cannot round-trip payload
     /// relation definitions losslessly.
@@ -412,6 +419,8 @@ impl CreateSourceTileDraft {
             window: None,
             split_policy: None,
             generation: None,
+            active_condition: None,
+            scope_window: None,
             relations: None,
             source_client_local_id: None,
         }
@@ -480,6 +489,8 @@ pub fn build_create_request(draft: &CreateSourceTileDraft) -> Result<CreateSourc
             .unwrap_or_else(crate::simple_input::default_window),
         priority: draft.priority,
         required_duration_ms: draft.required_duration_ms,
+        active_condition: draft.active_condition.clone(),
+        scope_window: draft.scope_window.clone(),
     };
     let payload = CreateSourceTilePayload {
         tile,
@@ -822,6 +833,8 @@ const UPDATE_PATCH_FIELDS: &[&str] = &[
     "split_policy",
     "priority",
     "required_duration_ms",
+    "active_condition",
+    "scope_window",
     "relations",
     "source_client_local_id",
     "horizon",
@@ -951,6 +964,22 @@ pub fn merge_source_tile_update(
                 bail!("`{key}` must be an integer");
             }
             schedule_obj.insert((*key).to_string(), value.clone());
+        }
+    }
+    // `active_condition` / `scope_window` are opaque schedule scalars: any
+    // JSON value is forwarded (UUID string or inline AST for the condition,
+    // WindowRef UUID for the scope window); explicit `null` clears.
+    for key in ["active_condition", "scope_window"] {
+        if let Some(value) = patch_obj.get(key) {
+            if key == "scope_window" && !(value.is_string() || value.is_null()) {
+                bail!("`scope_window` must be a UUID string or null");
+            }
+            if key == "active_condition"
+                && !(value.is_string() || value.is_object() || value.is_null())
+            {
+                bail!("`active_condition` must be a UUID string, a Condition AST object, or null");
+            }
+            schedule_obj.insert(key.to_string(), value.clone());
         }
     }
 
@@ -2021,7 +2050,9 @@ mod tests {
                     "priority": 3,
                     "generation": {"kind": 1, "interval_ms": 86400000},
                     "window": {"start_offset_ms": -3600000, "end_offset_ms": 3600000},
-                    "split_policy": {"kind": 0}
+                    "split_policy": {"kind": 0},
+                    "active_condition": "3f6b1c2e-8f7a-4b9c-9d2e-1a2b3c4d5e6f",
+                    "scope_window": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
                 },
                 "created_at": "2026-01-01T00:00:00Z",
                 "updated_at": "2026-01-01T00:00:00Z"
@@ -2093,6 +2124,78 @@ mod tests {
         assert_eq!(merged.tile.description, None);
         assert_eq!(merged.relations, None);
         assert!(merged.flows.is_empty());
+    }
+
+    #[test]
+    fn update_merge_preserves_schedule_scope_fields() {
+        let detail = update_test_detail();
+        let patch = horizon_patch();
+        let merged = merge_source_tile_update(&detail, &patch).expect("merge");
+
+        assert_eq!(
+            merged.schedule.active_condition,
+            Some(serde_json::json!("3f6b1c2e-8f7a-4b9c-9d2e-1a2b3c4d5e6f"))
+        );
+        assert_eq!(
+            merged.schedule.scope_window,
+            Some(serde_json::json!("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"))
+        );
+    }
+
+    #[test]
+    fn update_merge_sets_and_clears_schedule_scope_fields() {
+        let detail = update_test_detail();
+        let mut patch = horizon_patch();
+        patch["scope_window"] = serde_json::Value::Null;
+        patch["active_condition"] =
+            serde_json::json!({"kind": 1, "left": "a", "op": 0, "right": "b"});
+        let merged = merge_source_tile_update(&detail, &patch).expect("merge");
+
+        assert_eq!(merged.schedule.scope_window, None);
+        assert_eq!(
+            merged.schedule.active_condition,
+            Some(serde_json::json!({"kind": 1, "left": "a", "op": 0, "right": "b"}))
+        );
+    }
+
+    #[test]
+    fn update_merge_rejects_invalid_scope_field_types() {
+        let detail = update_test_detail();
+        let mut patch = horizon_patch();
+        patch["scope_window"] = serde_json::json!(42);
+        assert!(merge_source_tile_update(&detail, &patch).is_err());
+
+        let mut patch = horizon_patch();
+        patch["active_condition"] = serde_json::json!(42);
+        assert!(merge_source_tile_update(&detail, &patch).is_err());
+    }
+
+    #[test]
+    fn create_draft_carries_schedule_scope_fields() {
+        let mut draft = CreateSourceTileDraft::minimal("scoped");
+        draft.active_condition = Some(serde_json::json!("cond-uuid"));
+        draft.scope_window = Some(serde_json::json!("window-uuid"));
+        let req = build_create_request(&draft).expect("request");
+        assert_eq!(
+            req.payload.schedule.active_condition,
+            Some(serde_json::json!("cond-uuid"))
+        );
+        assert_eq!(
+            req.payload.schedule.scope_window,
+            Some(serde_json::json!("window-uuid"))
+        );
+
+        // Draft JSON with the scope fields must deserialize (deny_unknown_fields).
+        let json = serde_json::json!({
+            "title": "scoped",
+            "horizon_start": "2026-11-20T00:00:00Z",
+            "horizon_end": "2026-12-20T00:00:00Z",
+            "active_condition": "cond-uuid",
+            "scope_window": "window-uuid"
+        });
+        let parsed: CreateSourceTileDraft =
+            serde_json::from_value(json).expect("draft with scope fields parses");
+        assert_eq!(parsed.scope_window, Some(serde_json::json!("window-uuid")));
     }
 
     #[test]

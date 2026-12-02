@@ -188,6 +188,10 @@ silently reset. The patch is a JSON object; every field is optional:
   value, an array `[]` clears a collection subfield.
 - `plan_role`, `priority`, `required_duration_ms`, `generation`, `window`,
   `split_policy` — schedule/plan scalars; absent keeps the stored value.
+- `active_condition`, `scope_window` — schedule scope fields (v1/14 §18-1).
+  `active_condition` accepts a persisted ConditionId UUID string or an
+  inline Condition AST object; `scope_window` accepts a WindowRef UUID
+  string. Explicit `null` clears either field.
 - `flows` — array replaces the complete flow set; absent keeps it.
 - `relations` — absent keeps the stored relation payloads (read back
   normalized to `existing` per §17-2, so `local` authoring syntax is not
