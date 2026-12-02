@@ -98,10 +98,10 @@ The binary. Single `tokio` runtime, subcommand-dispatched.
   stored credential. The classification is a pure function, so it is
   unit-tested without touching the process environment.
 - `simple_input.rs` — the convenience recurrence input
-  (`--once` / `--daily` / `--weekly` / `--days` / `--exclude`). It only
-  produces the shapes the pinned contract describes; anything it cannot
-  express exactly (for example a monthly rule) is refused with an
-  explicit error instead of being approximated.
+  (`--once` / `--daily` / `--weekly` / `--monthly` / `--days` /
+  `--exclude`). It only produces the shapes the pinned contract
+  describes (`kind=0/1/3`); anything it cannot express exactly is
+  refused with an explicit error instead of being approximated.
 - `cli.rs` — `clap` derive. Subcommands are user-friendly (e.g.
   `tastile source-tiles create --title …`, `tastile prompts resolve
   --resolution ack`); they never echo the API operation name.
