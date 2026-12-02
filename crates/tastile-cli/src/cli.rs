@@ -52,6 +52,9 @@ pub enum Command {
     /// Inspect, create, update, or cancel source tiles.
     SourceTiles(SourceTilesArgs),
 
+    /// Import an owner definition artifact exported by `export_owner_defs`.
+    Import(ImportArgs),
+
     /// Start, pause, resume, or finish an execution.
     Executions(ExecutionsArgs),
 
@@ -466,6 +469,48 @@ pub enum PromptsCommand {
         resolution: String,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct ImportArgs {
+    #[command(subcommand)]
+    pub sub: ImportCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ImportCommand {
+    /// Validate an export artifact and diff its sources against the remote
+    /// owner. Read-only; performs no writes.
+    Preview {
+        /// Path to the artifact JSON (`-` reads stdin).
+        artifact: String,
+        /// Emit the plan as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply an export artifact to the remote owner. Sources are created or
+    /// replaced via the write-shaped definition; intra-artifact plan
+    /// references are remapped onto the freshly created plans.
+    Apply {
+        /// Path to the artifact JSON (`-` reads stdin).
+        artifact: String,
+        /// Materialization horizon in days from now (default 30). Ignored
+        /// when --horizon-start/--horizon-end are both given.
+        #[arg(long, default_value_t = 30)]
+        horizon_days: i64,
+        /// Explicit horizon start (RFC 3339). Requires --horizon-end.
+        #[arg(long, value_name = "RFC3339", requires = "horizon_end")]
+        horizon_start: Option<String>,
+        /// Explicit horizon end (RFC 3339). Requires --horizon-start.
+        #[arg(long, value_name = "RFC3339", requires = "horizon_start")]
+        horizon_end: Option<String>,
+        /// Print the planned writes without sending them.
+        #[arg(long)]
+        dry_run: bool,
+        /// Emit the result as JSON.
         #[arg(long)]
         json: bool,
     },

@@ -8,6 +8,7 @@ pub mod auth;
 pub mod completions;
 pub mod doctor;
 pub mod executions;
+pub mod import;
 pub mod prompts;
 pub mod schedule;
 pub mod source_tiles;

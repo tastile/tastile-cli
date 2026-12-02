@@ -133,6 +133,15 @@ impl AppContext {
         Ok(token)
     }
 
+    /// Owner id pinned on the stored credential, when present and parseable.
+    pub fn credential_owner_id(&self) -> Option<Uuid> {
+        self.credential_owner_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .and_then(|value| Uuid::parse_str(value).ok())
+    }
+
     /// Fail closed when the owner scope observed through the target does
     /// not match the owner pinned on the stored credential.
     ///
