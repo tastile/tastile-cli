@@ -932,72 +932,43 @@ async fn apply(
         // `created`: artifact source_tile_id -> (new remote source_tile_id,
         // new plan_id, post-create revision).
         let mut created: BTreeMap<Uuid, (Uuid, Uuid, i64)> = BTreeMap::new();
-        // `post_revision`: remote source_tile_id -> revision after phase A,
-        // needed as expected_revision for phase-B PUTs.
-        let mut post_revision: BTreeMap<Uuid, i64> = BTreeMap::new();
+        // `deferred`: created sources whose flows were withheld at create
+        // time because a `target_plan_id` could not be resolved yet.
+        // `v1_flow_candidate_output_sequence_step.target_plan_id` and the
+        // companion column are real FKs to `v1_plan`, so a stale artifact
+        // plan UUID cannot be sent; phase B PUTs the remapped payload.
+        let mut deferred: BTreeSet<Uuid> = BTreeSet::new();
 
-        // Phase A1: updates. Their effective plan ids are already known
-        // (the remote tile's own plan), so flows remap completely here.
+        // Phase A1: creates first, so their new plan ids join the remap
+        // map before updates are written.
         for source in &artifact.sources {
             let class = &classified[&source.source_tile_id];
-            let (PlanAction::Update { remote_revision } | PlanAction::Revive { remote_revision }) =
-                &class.action
-            else {
-                continue;
-            };
-            let remote_revision = *remote_revision;
-            let remote_id = class.remote_id.expect("update class has remote_id");
-            let payload = build_write_payload(
-                source,
-                &clid_of,
-                &preflight_plan_map,
-                &remote_ids,
-                &horizon,
-                update_external_id(source, class),
-            )?;
-            let mut req =
-                tastile_api::source_tiles::UpdateSourceTileRequest::new(UpdateSourceTilePayload {
-                    tile: payload.tile,
-                    plan: payload.plan,
-                    flows: payload.flows,
-                    schedule: payload.schedule,
-                    horizon: payload.horizon,
-                    relations: Some(payload.relations),
-                    source_client_local_id: Some(payload.source_client_local_id),
-                })
-                .with_expected_revision(remote_revision);
-            req.idempotency_key = import_idempotency_key(
-                target_owner,
-                artifact.owner_id,
-                remote_id,
-                &format!("update:{remote_revision}"),
-            );
-            let response =
-                tastile_api::source_tiles::update_source_tile(ctx, &token, remote_id, &req)
-                    .await
-                    .with_context(|| format!("update {remote_id} failed"))?;
-            if let Some(rev) = response.revision {
-                post_revision.insert(remote_id, rev);
-            }
-            outcomes.push(ApplyOutcome {
-                source_tile_id: source.source_tile_id,
-                title: source.write.source.title.clone(),
-                action: "update",
-                detail: format!("as {remote_id}"),
-            });
-        }
-
-        // Phase A2: creates. Flows go verbatim (target_plan_id has no FK);
-        // phase B rewrites them once every new plan id is known. The
-        // stamped/preserved external_id gives later runs a stable match.
-        for source in &artifact.sources {
-            if classified[&source.source_tile_id].action != PlanAction::Create {
+            if class.action != PlanAction::Create {
                 continue;
             }
             let definition = source.write.definition.as_ref().unwrap();
             let self_clid = clid_of[&source.source_tile_id];
             let relations =
                 rewrite_relations(&definition.relations, self_clid, &clid_of, &remote_ids)?;
+            let mut targets = BTreeSet::new();
+            for flow in &definition.flows {
+                find_target_plan_ids(flow, &mut targets);
+            }
+            // A target bound to an update-kind source resolves through the
+            // preflight map; anything else (a plan created in this run, or
+            // the source's own plan) is unknowable until after the create,
+            // so the flows are withheld and restored in phase B.
+            let unresolved = targets.iter().any(|t| !preflight_plan_map.contains_key(t));
+            let flows: Vec<Value> = if unresolved {
+                deferred.insert(source.source_tile_id);
+                Vec::new()
+            } else {
+                definition
+                    .flows
+                    .iter()
+                    .map(|flow| remap_value(flow, &preflight_plan_map))
+                    .collect()
+            };
             let mut tile = definition.tile.clone();
             tile.external_id = Some(
                 source
@@ -1010,7 +981,7 @@ async fn apply(
             let payload = CreateSourceTilePayload {
                 tile,
                 plan: definition.plan.clone(),
-                flows: definition.flows.clone(),
+                flows,
                 schedule: to_create_schedule(&source.write.source.schedule)?,
                 horizon: horizon.clone(),
                 relations: Some(relations),
@@ -1054,7 +1025,6 @@ async fn apply(
                 source.source_tile_id,
                 (new_source_id, new_plan_id, revision),
             );
-            post_revision.insert(new_source_id, revision);
             outcomes.push(ApplyOutcome {
                 source_tile_id: source.source_tile_id,
                 title: source.write.source.title.clone(),
@@ -1063,111 +1033,106 @@ async fn apply(
             });
         }
 
-        // Phase B: complete the plan map and PUT the final payload for
-        // every created source, plus every updated source whose flows
-        // referenced a plan that was just created.
-        if !created.is_empty() {
-            let created_plan_ids: BTreeSet<Uuid> = artifact
-                .sources
-                .iter()
-                .filter(|s| created.contains_key(&s.source_tile_id))
-                .map(|s| s.write.source.plan_id)
-                .collect();
-            let mut full_plan_map = preflight_plan_map.clone();
-            for source in &artifact.sources {
-                if let Some((_, new_plan_id, _)) = created.get(&source.source_tile_id) {
-                    full_plan_map.insert(source.write.source.plan_id, *new_plan_id);
-                }
+        // Combined plan map: preflight bindings plus every plan created
+        // above. From here on every artifact plan id resolves.
+        let mut full_plan_map = preflight_plan_map.clone();
+        for source in &artifact.sources {
+            if let Some((_, new_plan_id, _)) = created.get(&source.source_tile_id) {
+                full_plan_map.insert(source.write.source.plan_id, *new_plan_id);
             }
+        }
 
-            let mut phase_b: Vec<(Uuid /*remote id*/, &SourceExport)> = Vec::new();
-            for source in &artifact.sources {
-                if let Some((new_id, _, _)) = created.get(&source.source_tile_id) {
-                    // Phase B exists only to remap `target_plan_id`; a
-                    // created source whose flows carry none skips the
-                    // extra revision bump.
-                    let definition = source.write.definition.as_ref().unwrap();
-                    let mut targets = BTreeSet::new();
-                    for flow in &definition.flows {
-                        find_target_plan_ids(flow, &mut targets);
-                    }
-                    if !targets.is_empty() {
-                        phase_b.push((*new_id, source));
-                    }
-                    continue;
-                }
-                // Update-kind sources only need phase B when a flow target
-                // points at a just-created plan.
-                if is_update(source) {
-                    let definition = source.write.definition.as_ref().unwrap();
-                    let mut targets = BTreeSet::new();
-                    for flow in &definition.flows {
-                        find_target_plan_ids(flow, &mut targets);
-                    }
-                    // targets are plan ids; a hit means the flow references a
-                    // created source's plan (artifact plan ids are unique per
-                    // source in practice; collisions would already be broken).
-                    let needs = targets.iter().any(|t| created_plan_ids.contains(t));
-                    if needs {
-                        phase_b.push((
-                            classified[&source.source_tile_id]
-                                .remote_id
-                                .expect("update class has remote_id"),
-                            source,
-                        ));
-                    }
-                }
+        // Phase A2: updates. Every plan a flow can target is known now, so
+        // the single PUT carries fully remapped flows — no phase-B pass is
+        // needed for update-kind sources.
+        for source in &artifact.sources {
+            let class = &classified[&source.source_tile_id];
+            let (PlanAction::Update { remote_revision } | PlanAction::Revive { remote_revision }) =
+                &class.action
+            else {
+                continue;
+            };
+            let remote_revision = *remote_revision;
+            let remote_id = class.remote_id.expect("update class has remote_id");
+            let payload = build_write_payload(
+                source,
+                &clid_of,
+                &full_plan_map,
+                &remote_ids,
+                &horizon,
+                update_external_id(source, class),
+            )?;
+            let mut req =
+                tastile_api::source_tiles::UpdateSourceTileRequest::new(UpdateSourceTilePayload {
+                    tile: payload.tile,
+                    plan: payload.plan,
+                    flows: payload.flows,
+                    schedule: payload.schedule,
+                    horizon: payload.horizon,
+                    relations: Some(payload.relations),
+                    source_client_local_id: Some(payload.source_client_local_id),
+                })
+                .with_expected_revision(remote_revision);
+            req.idempotency_key = import_idempotency_key(
+                target_owner,
+                artifact.owner_id,
+                remote_id,
+                &format!("update:{remote_revision}"),
+            );
+            tastile_api::source_tiles::update_source_tile(ctx, &token, remote_id, &req)
+                .await
+                .with_context(|| format!("update {remote_id} failed"))?;
+            outcomes.push(ApplyOutcome {
+                source_tile_id: source.source_tile_id,
+                title: source.write.source.title.clone(),
+                action: "update",
+                detail: format!("as {remote_id}"),
+            });
+        }
+
+        // Phase B: restore flows for deferred creates. The stamped
+        // external_id must be re-sent or the PUT would clear the match key.
+        for source in &artifact.sources {
+            if !deferred.contains(&source.source_tile_id) {
+                continue;
             }
-
-            for (remote_id, source) in phase_b {
-                let class = &classified[&source.source_tile_id];
-                // Created sources must re-write the external_id stamped at
-                // create time or the phase-B PUT would clear the match key.
-                let external_id = if created.contains_key(&source.source_tile_id) {
-                    Some(
-                        source
-                            .write
-                            .source
-                            .external_id
-                            .clone()
-                            .unwrap_or_else(|| stamped_external_id(source.source_tile_id)),
-                    )
-                } else {
-                    update_external_id(source, class)
-                };
-                let payload = build_write_payload(
-                    source,
-                    &clid_of,
-                    &full_plan_map,
-                    &remote_ids,
-                    &horizon,
-                    external_id,
-                )?;
-                let revision = *post_revision
-                    .get(&remote_id)
-                    .ok_or_else(|| anyhow!("no post-phase-A revision for {remote_id}"))?;
-                let mut req = tastile_api::source_tiles::UpdateSourceTileRequest::new(
-                    UpdateSourceTilePayload {
-                        tile: payload.tile,
-                        plan: payload.plan,
-                        flows: payload.flows,
-                        schedule: payload.schedule,
-                        horizon: payload.horizon,
-                        relations: Some(payload.relations),
-                        source_client_local_id: Some(payload.source_client_local_id),
-                    },
-                )
+            let (remote_id, _, revision) = created[&source.source_tile_id];
+            let external_id = Some(
+                source
+                    .write
+                    .source
+                    .external_id
+                    .clone()
+                    .unwrap_or_else(|| stamped_external_id(source.source_tile_id)),
+            );
+            let payload = build_write_payload(
+                source,
+                &clid_of,
+                &full_plan_map,
+                &remote_ids,
+                &horizon,
+                external_id,
+            )?;
+            let mut req =
+                tastile_api::source_tiles::UpdateSourceTileRequest::new(UpdateSourceTilePayload {
+                    tile: payload.tile,
+                    plan: payload.plan,
+                    flows: payload.flows,
+                    schedule: payload.schedule,
+                    horizon: payload.horizon,
+                    relations: Some(payload.relations),
+                    source_client_local_id: Some(payload.source_client_local_id),
+                })
                 .with_expected_revision(revision);
-                req.idempotency_key = import_idempotency_key(
-                    target_owner,
-                    artifact.owner_id,
-                    remote_id,
-                    &format!("update:{revision}"),
-                );
-                tastile_api::source_tiles::update_source_tile(ctx, &token, remote_id, &req)
-                    .await
-                    .with_context(|| format!("phase-B remap PUT {remote_id} failed"))?;
-            }
+            req.idempotency_key = import_idempotency_key(
+                target_owner,
+                artifact.owner_id,
+                remote_id,
+                &format!("update:{revision}"),
+            );
+            tastile_api::source_tiles::update_source_tile(ctx, &token, remote_id, &req)
+                .await
+                .with_context(|| format!("phase-B remap PUT {remote_id} failed"))?;
         }
     }
 
