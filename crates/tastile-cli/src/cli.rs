@@ -491,6 +491,29 @@ pub enum ImportCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Apply an export artifact to the remote owner. Sources are created or
+    /// replaced via the write-shaped definition; intra-artifact plan
+    /// references are remapped onto the freshly created plans.
+    Apply {
+        /// Path to the artifact JSON (`-` reads stdin).
+        artifact: String,
+        /// Materialization horizon in days from now (default 30). Ignored
+        /// when --horizon-start/--horizon-end are both given.
+        #[arg(long, default_value_t = 30)]
+        horizon_days: i64,
+        /// Explicit horizon start (RFC 3339). Requires --horizon-end.
+        #[arg(long, value_name = "RFC3339", requires = "horizon_end")]
+        horizon_start: Option<String>,
+        /// Explicit horizon end (RFC 3339). Requires --horizon-start.
+        #[arg(long, value_name = "RFC3339", requires = "horizon_start")]
+        horizon_end: Option<String>,
+        /// Print the planned writes without sending them.
+        #[arg(long)]
+        dry_run: bool,
+        /// Emit the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Args)]
